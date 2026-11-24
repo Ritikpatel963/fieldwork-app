@@ -7,7 +7,7 @@ use App\Services\DataScope;
 
 class Visit extends Model
 {
-    protected $fillable = ['user_id', 'party_id', 'day_start_id', 'purpose', 'check_in_time', 'check_in_lat', 'check_in_lng', 'check_out_time', 'check_out_lat', 'check_out_lng', 'check_in_photo', 'notes', 'status'];
+    protected $fillable = ['user_id', 'party_id', 'farmer_id', 'visit_type', 'day_start_id', 'purpose', 'check_in_time', 'check_in_lat', 'check_in_lng', 'check_out_time', 'check_out_lat', 'check_out_lng', 'check_in_photo', 'notes', 'status'];
 
     protected $casts = [
         'check_in_time' => 'datetime',
@@ -66,6 +66,32 @@ class Visit extends Model
     public function party()
     {
         return $this->belongsTo(Customer::class, 'party_id');
+    }
+
+    public function farmer()
+    {
+        return $this->belongsTo(Farmer::class, 'farmer_id');
+    }
+
+    public function isFarmerVisit(): bool
+    {
+        return $this->visit_type === 'farmer' || !empty($this->farmer_id);
+    }
+
+    public function getEntityNameAttribute(): string
+    {
+        if ($this->isFarmerVisit()) {
+            return $this->farmer?->name ?? 'Unknown Farmer';
+        }
+        return $this->party?->name ?? '—';
+    }
+
+    public function getEntityCodeAttribute(): string
+    {
+        if ($this->isFarmerVisit()) {
+            return $this->farmer?->farmer_code ?? '';
+        }
+        return $this->party?->party_code ?? '';
     }
 
     // ────────────────────────────────────────────────────────────────────────────

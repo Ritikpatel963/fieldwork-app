@@ -78,6 +78,12 @@ class ComprehensivePermissionsSeeder extends Seeder
             'visits.create',
             'visits.manage',
 
+            // Live Location Tracking
+            'tracking.view',
+            'tracking.view-own',
+            'tracking.view-team',
+            'tracking.view-all',
+
             // Dealers Management
             'dealers.view',
             'dealers.create',
@@ -217,7 +223,7 @@ class ComprehensivePermissionsSeeder extends Seeder
                 'parties.view-team', 'parties.assign', 'employees.view-team',
                 'attendance.view-team', 'orders.view-team', 'payments.view-team',
                 'visits.view-team', 'leaves.view-team', 'expenses.view-team',
-                'day-start.view-team', 'reports.view-team', 'expenses.approve'
+                'day-start.view-team', 'reports.view-team', 'expenses.approve', 'tracking.view', 'tracking.view-team'
             ]);
             $this->command->info('✅ Manager: ' . $manager->fresh()->permissions->count() . ' permissions');
         }
@@ -233,7 +239,7 @@ class ComprehensivePermissionsSeeder extends Seeder
                 'parties.view-team', 'parties.assign', 'employees.view-team',
                 'attendance.view-team', 'orders.view-team', 'payments.view-team',
                 'visits.view-team', 'leaves.view-team', 'expenses.view-team',
-                'day-start.view-team', 'reports.view-team', 'expenses.approve', 'expenses.final_approve'
+                'day-start.view-team', 'reports.view-team', 'expenses.approve', 'tracking.view', 'tracking.view-team', 'expenses.final_approve'
             ]);
             $this->command->info('✅ VP: ' . $vp->fresh()->permissions->count() . ' permissions');
         }
@@ -308,6 +314,8 @@ class ComprehensivePermissionsSeeder extends Seeder
                 'day-start.view-own',
                 'employees.view',
                 'employees.view-own',
+                'tracking.view',
+                'tracking.view-own',
             ]);
             $this->command->info('✅ Employee: View permissions');
         }
@@ -347,6 +355,8 @@ class ComprehensivePermissionsSeeder extends Seeder
                 'attendance.view-own',
                 'employees.view',
                 'employees.view-own',
+                'tracking.view',
+                'tracking.view-own',
                 'reports.view-own',
             ]);
             $this->command->info('✅ Field Worker: Field operation permissions');

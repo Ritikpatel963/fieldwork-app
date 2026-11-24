@@ -62,6 +62,7 @@ export async function submitDayStart(payload: {
   area_ids?: number[];
   area_name_custom?: string;
   party_ids?: number[];
+  farmer_ids?: number[];
   visit_place?: string;
   remarks?: string;
 }): Promise<DayStartResponse> {
@@ -86,6 +87,10 @@ export async function submitDayStart(payload: {
 
   if (payload.party_ids?.length) {
     payload.party_ids.forEach((id) => form.append("party_ids[]", String(id)));
+  }
+
+  if (payload.farmer_ids?.length) {
+    payload.farmer_ids.forEach((id) => form.append("farmer_ids[]", String(id)));
   }
 
   // Attach photo if selected

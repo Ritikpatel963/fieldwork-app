@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Area;
 use App\Models\Customer;
 use App\Models\District;
+use App\Models\Farmer;
 use App\Models\TourPurpose;
 use App\Models\TourType;
 use App\Models\VehicleType;
@@ -94,8 +95,31 @@ class MasterController extends Controller
         $partyDistrictIds = (clone $assignedPartiesQuery)->whereNotNull('district_id')->distinct()->pluck('district_id')->toArray();
         $partyAreaIds     = (clone $assignedPartiesQuery)->whereNotNull('area_id')->distinct()->pluck('area_id')->toArray();
 
-        $allowedDistrictIds = array_unique(array_filter(array_merge($partyDistrictIds, $assignedDistrictIds)));
-        $allowedAreaIds     = array_unique(array_filter(array_merge($partyAreaIds, $assignedAreaIds)));
+        // Also collect distinct district and area IDs from farmers assigned to or submitted by this user (farmers are active/approved by default)
+        $farmerDistrictIds = Farmer::where('is_active', true)
+            ->where(function ($q) use ($user) {
+                $q->whereHas('assignments', function ($sq) use ($user) {
+                    $sq->where('employee_id', $user->id)->where('is_active', true);
+                })->orWhere('submitted_by', $user->id);
+            })
+            ->whereNotNull('district_id')
+            ->distinct()
+            ->pluck('district_id')
+            ->toArray();
+
+        $farmerAreaIds = Farmer::where('is_active', true)
+            ->where(function ($q) use ($user) {
+                $q->whereHas('assignments', function ($sq) use ($user) {
+                    $sq->where('employee_id', $user->id)->where('is_active', true);
+                })->orWhere('submitted_by', $user->id);
+            })
+            ->whereNotNull('area_id')
+            ->distinct()
+            ->pluck('area_id')
+            ->toArray();
+
+        $allowedDistrictIds = array_unique(array_filter(array_merge($partyDistrictIds, $farmerDistrictIds, $assignedDistrictIds)));
+        $allowedAreaIds     = array_unique(array_filter(array_merge($partyAreaIds, $farmerAreaIds, $assignedAreaIds)));
 
         $districtsQuery = District::where('is_active', true)
             ->whereIn('id', $allowedDistrictIds)
@@ -313,8 +337,31 @@ class MasterController extends Controller
             $partyDistrictIds = (clone $assignedPartiesQuery)->whereNotNull('district_id')->distinct()->pluck('district_id')->toArray();
             $partyAreaIds     = (clone $assignedPartiesQuery)->whereNotNull('area_id')->distinct()->pluck('area_id')->toArray();
 
-            $allowedDistrictIds = array_unique(array_filter(array_merge($partyDistrictIds, $assignedDistrictIds)));
-            $allowedAreaIds     = array_unique(array_filter(array_merge($partyAreaIds, $assignedAreaIds)));
+            // Also collect distinct district and area IDs from farmers (approved/active by default)
+            $farmerDistrictIds = Farmer::where('is_active', true)
+                ->where(function ($q) use ($user) {
+                    $q->whereHas('assignments', function ($sq) use ($user) {
+                        $sq->where('employee_id', $user->id)->where('is_active', true);
+                    })->orWhere('submitted_by', $user->id);
+                })
+                ->whereNotNull('district_id')
+                ->distinct()
+                ->pluck('district_id')
+                ->toArray();
+
+            $farmerAreaIds = Farmer::where('is_active', true)
+                ->where(function ($q) use ($user) {
+                    $q->whereHas('assignments', function ($sq) use ($user) {
+                        $sq->where('employee_id', $user->id)->where('is_active', true);
+                    })->orWhere('submitted_by', $user->id);
+                })
+                ->whereNotNull('area_id')
+                ->distinct()
+                ->pluck('area_id')
+                ->toArray();
+
+            $allowedDistrictIds = array_unique(array_filter(array_merge($partyDistrictIds, $farmerDistrictIds, $assignedDistrictIds)));
+            $allowedAreaIds     = array_unique(array_filter(array_merge($partyAreaIds, $farmerAreaIds, $assignedAreaIds)));
 
             $districts = District::where('is_active', true)
                 ->whereIn('id', $allowedDistrictIds)

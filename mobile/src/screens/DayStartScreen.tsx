@@ -38,6 +38,7 @@ import type {
 } from "../api/master";
 import type { RootStackParamList } from "../navigation/RootNavigator";
 import { LocationTrackingService } from "../services/LocationTrackingService";
+import { getFarmers, type FarmerProfile } from "../api/farmer";
 
 type Nav = NativeStackNavigationProp<RootStackParamList, "DayStart">;
 type PickerKey = "tourPurpose" | "tourType" | "vehicleType";
@@ -51,6 +52,8 @@ export default function DayStartScreen() {
   const [vehicleTypes, setVehicleTypes] = useState<VehicleType[]>([]);
   const [districts, setDistricts] = useState<District[]>([]);
   const [parties, setParties] = useState<Party[]>([]);
+  const [farmers, setFarmers] = useState<FarmerProfile[]>([]);
+  const [farmersLoading, setFarmersLoading] = useState(false);
   const [masterLoading, setMasterLoading] = useState(true);
 
   // ── Form state ────────────────────────────────────────────────────────────
@@ -66,6 +69,9 @@ export default function DayStartScreen() {
   const [selectedPartyIds, setSelectedPartyIds] = useState<
     Record<number, boolean>
   >({});
+  const [selectedFarmerIds, setSelectedFarmerIds] = useState<
+    Record<number, boolean>
+  >({});
 
   // ── UI state ──────────────────────────────────────────────────────────────
   const [pickerOpen, setPickerOpen] = useState<PickerKey | null>(null);
@@ -73,6 +79,8 @@ export default function DayStartScreen() {
   const [areaModalOpen, setAreaModalOpen] = useState(false);
   const [partyModalOpen, setPartyModalOpen] = useState(false);
   const [partySearch, setPartySearch] = useState("");
+  const [farmerSearch, setFarmerSearch] = useState("");
+  const [placesModalTab, setPlacesModalTab] = useState<"dealers" | "farmers">("dealers");
   const [submitting, setSubmitting] = useState(false);
 
   // ── Load master data on mount ─────────────────────────────────────────────
@@ -97,7 +105,11 @@ export default function DayStartScreen() {
         if (p.data.length) setTourPurpose(p.data[0]);
         if (t.data.length) setTourType(t.data[0]);
         if (v.data.length) setVehicleType(v.data[0]);
-        if (locs.data.length) setSelectedDistrictIds({ [locs.data[0].id]: true });
+        if (locs.data.length) {
+          const initialDists: Record<number, boolean> = {};
+          locs.data.forEach((d) => (initialDists[d.id] = true));
+          setSelectedDistrictIds(initialDists);
+        }
       } catch (e: any) {
         Alert.alert(
           "Error",
@@ -194,10 +206,62 @@ export default function DayStartScreen() {
     );
   }, [parties, selectedDistrictsList, selectedAreasList, partySearch]);
 
+  // ── Load farmers dynamically based on selected districts/areas ────────────
+  useEffect(() => {
+    const distIds = Object.entries(selectedDistrictIds)
+      .filter(([, v]) => v)
+      .map(([k]) => Number(k));
+    const areaIds = Object.entries(selectedAreaIds)
+      .filter(([, v]) => v)
+      .map(([k]) => Number(k));
+
+    let isMounted = true;
+    setFarmersLoading(true);
+    getFarmers({
+      district_ids: distIds.length > 0 ? distIds : undefined,
+      area_ids: areaIds.length > 0 ? areaIds : undefined,
+      per_page: 50,
+    })
+      .then((res) => {
+        if (isMounted && res?.data) {
+          setFarmers(res.data);
+        }
+      })
+      .catch((err) => {
+        console.warn("Failed to load farmers for selected area/district:", err);
+      })
+      .finally(() => {
+        if (isMounted) setFarmersLoading(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [selectedDistrictIds, selectedAreaIds]);
+
+  const filteredFarmers = useMemo(() => {
+    const q = farmerSearch.trim().toLowerCase();
+    if (!q) return farmers;
+    return farmers.filter(
+      (f) =>
+        f.name.toLowerCase().includes(q) ||
+        (f.mobile ?? "").includes(q) ||
+        (f.village ?? "").toLowerCase().includes(q) ||
+        (f.major_crops ?? "").toLowerCase().includes(q)
+    );
+  }, [farmers, farmerSearch]);
+
   const selectedCount = useMemo(
     () => Object.values(selectedPartyIds).filter(Boolean).length,
     [selectedPartyIds],
   );
+
+  const selectedFarmerCount = useMemo(
+    () => Object.values(selectedFarmerIds).filter(Boolean).length,
+    [selectedFarmerIds],
+  );
+
+  const totalPlacesSelected = selectedCount + selectedFarmerCount;
 
   // ── Submit ────────────────────────────────────────────────────────────────
   async function handleSubmit() {
@@ -241,6 +305,9 @@ export default function DayStartScreen() {
         opening_km: openingKm || undefined,
         opening_km_image_uri: kmPhotoUri ?? undefined,
         party_ids: Object.entries(selectedPartyIds)
+          .filter(([, v]) => v)
+          .map(([k]) => Number(k)),
+        farmer_ids: Object.entries(selectedFarmerIds)
           .filter(([, v]) => v)
           .map(([k]) => Number(k)),
       });
@@ -359,9 +426,9 @@ export default function DayStartScreen() {
             onPress={() => setAreaModalOpen(true)}
           />
 
-          {/* Parties to Visit */}
+          {/* Places to Visit (Dealers & Farmers) */}
           <View style={styles.field}>
-            <Text style={styles.fieldLabel}>Places To Visit (Parties)</Text>
+            <Text style={styles.fieldLabel}>Places To Visit (Dealers & Farmers)</Text>
             <TouchableOpacity
               style={styles.fieldRow}
               onPress={() => setPartyModalOpen(true)}
@@ -369,14 +436,14 @@ export default function DayStartScreen() {
               <Text
                 style={[
                   styles.fieldValue,
-                  !selectedCount && styles.fieldPlaceholder,
+                  !totalPlacesSelected && styles.fieldPlaceholder,
                 ]}
               >
-                {selectedCount
-                  ? `${selectedCount} party(s) selected`
-                  : filteredParties.length === 0
-                  ? "No parties (Prospecting Tour)"
-                  : "Tap to select parties"}
+                {totalPlacesSelected
+                  ? `${totalPlacesSelected} place(s) (${selectedCount} Dealers, ${selectedFarmerCount} Farmers)`
+                  : filteredParties.length === 0 && filteredFarmers.length === 0
+                  ? "No places registered (Prospecting Tour)"
+                  : "Tap to select dealers & farmers"}
               </Text>
               <MaterialIcons
                 name="keyboard-arrow-down"
@@ -386,7 +453,7 @@ export default function DayStartScreen() {
             </TouchableOpacity>
           </View>
 
-          {filteredParties.length === 0 ? (
+          {filteredParties.length === 0 && filteredFarmers.length === 0 ? (
             <View style={styles.prospectingBanner}>
               <MaterialCommunityIcons name="information-outline" size={20} color="#4F46E5" />
               <View style={{ flex: 1, marginLeft: 8 }}>
@@ -394,7 +461,7 @@ export default function DayStartScreen() {
                   Area Prospecting / Market Survey
                 </Text>
                 <Text style={styles.prospectingSub}>
-                  No registered parties in {selectedAreasList.map((a) => a.name).join(", ") || selectedDistrictsList.map((d) => d.name).join(", ") || "this location"} yet. You can start your day directly to explore and register new parties on-the-go!
+                  No registered dealers or farmers in {selectedAreasList.map((a) => a.name).join(", ") || selectedDistrictsList.map((d) => d.name).join(", ") || "this location"} yet. You can start your day directly to explore and register new parties/farmers on-the-go!
                 </Text>
               </View>
             </View>
@@ -405,7 +472,9 @@ export default function DayStartScreen() {
               onPress={() => setPartyModalOpen(true)}
             >
               <Text style={styles.bigButtonText}>
-                {selectedCount ? `Edit Parties (${selectedCount} selected)` : "Select Parties To Visit"}
+                {totalPlacesSelected
+                  ? `Edit Places To Visit (${totalPlacesSelected} selected)`
+                  : "Select Dealers & Farmers To Visit"}
               </Text>
             </TouchableOpacity>
           )}
@@ -540,6 +609,7 @@ export default function DayStartScreen() {
           setSelectedDistrictIds({});
           setSelectedAreaIds({});
           setSelectedPartyIds({});
+          setSelectedFarmerIds({});
         }}
         onDone={() => setDistrictModalOpen(false)}
         onCancel={() => setDistrictModalOpen(false)}
@@ -555,29 +625,40 @@ export default function DayStartScreen() {
         onToggle={(id) => {
           setSelectedAreaIds((s) => ({ ...s, [id]: !s[id] }));
           setSelectedPartyIds({});
+          setSelectedFarmerIds({});
         }}
         onSelectAll={() => {
           const all: Record<number, boolean> = {};
           availableAreas.forEach((a) => (all[a.id] = true));
           setSelectedAreaIds(all);
           setSelectedPartyIds({});
+          setSelectedFarmerIds({});
         }}
         onClearAll={() => {
           setSelectedAreaIds({});
           setSelectedPartyIds({});
+          setSelectedFarmerIds({});
         }}
         onDone={() => setAreaModalOpen(false)}
         onCancel={() => setAreaModalOpen(false)}
       />
 
-      {/* Party Select Modal */}
-      <PartySelectModal
+      {/* Places To Visit Modal (Dealers & Farmers) */}
+      <PlacesToVisitModal
         visible={partyModalOpen}
-        query={partySearch}
-        onQueryChange={setPartySearch}
-        items={filteredParties}
-        selected={selectedPartyIds}
-        onToggle={(id) => setSelectedPartyIds((s) => ({ ...s, [id]: !s[id] }))}
+        activeTab={placesModalTab}
+        onTabChange={setPlacesModalTab}
+        partyQuery={partySearch}
+        onPartyQueryChange={setPartySearch}
+        parties={filteredParties}
+        selectedParties={selectedPartyIds}
+        onToggleParty={(id) => setSelectedPartyIds((s) => ({ ...s, [id]: !s[id] }))}
+        farmerQuery={farmerSearch}
+        onFarmerQueryChange={setFarmerSearch}
+        farmers={filteredFarmers}
+        farmersLoading={farmersLoading}
+        selectedFarmers={selectedFarmerIds}
+        onToggleFarmer={(id) => setSelectedFarmerIds((s) => ({ ...s, [id]: !s[id] }))}
         onDone={() => setPartyModalOpen(false)}
         onCancel={() => setPartyModalOpen(false)}
       />
@@ -692,32 +773,51 @@ function PickerModal({
   );
 }
 
-function PartySelectModal({
+function PlacesToVisitModal({
   visible,
-  query,
-  onQueryChange,
-  items,
-  selected,
-  onToggle,
+  activeTab,
+  onTabChange,
+  partyQuery,
+  onPartyQueryChange,
+  parties,
+  selectedParties,
+  onToggleParty,
+  farmerQuery,
+  onFarmerQueryChange,
+  farmers,
+  farmersLoading,
+  selectedFarmers,
+  onToggleFarmer,
   onDone,
   onCancel,
 }: {
   visible: boolean;
-  query: string;
-  onQueryChange: (v: string) => void;
-  items: Party[];
-  selected: Record<number, boolean>;
-  onToggle: (id: number) => void;
+  activeTab: "dealers" | "farmers";
+  onTabChange: (tab: "dealers" | "farmers") => void;
+  partyQuery: string;
+  onPartyQueryChange: (v: string) => void;
+  parties: Party[];
+  selectedParties: Record<number, boolean>;
+  onToggleParty: (id: number) => void;
+  farmerQuery: string;
+  onFarmerQueryChange: (v: string) => void;
+  farmers: FarmerProfile[];
+  farmersLoading: boolean;
+  selectedFarmers: Record<number, boolean>;
+  onToggleFarmer: (id: number) => void;
   onDone: () => void;
   onCancel: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const dealerSelectedCount = Object.values(selectedParties).filter(Boolean).length;
+  const farmerSelectedCount = Object.values(selectedFarmers).filter(Boolean).length;
+
   return (
     <Modal visible={visible} animationType="slide" transparent>
       <View style={styles.modalOverlay}>
         <View style={styles.modalSheet}>
           <ScreenHeader
-            title="Select Parties"
+            title="Places To Visit"
             onBack={onCancel}
             bgColor={PURPLE}
             rightElement={
@@ -726,53 +826,182 @@ function PartySelectModal({
               </TouchableOpacity>
             }
           />
+
+          {/* Segmented Tab Bar */}
+          <View style={styles.tabContainer}>
+            <TouchableOpacity
+              style={[styles.tabBtn, activeTab === "dealers" && styles.tabBtnActive]}
+              onPress={() => onTabChange("dealers")}
+              activeOpacity={0.8}
+            >
+              <MaterialCommunityIcons
+                name="storefront-outline"
+                size={16}
+                color={activeTab === "dealers" ? "#fff" : "#6B7280"}
+                style={{ marginRight: 6 }}
+              />
+              <Text style={[styles.tabText, activeTab === "dealers" && styles.tabTextActive]}>
+                Dealers ({dealerSelectedCount})
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.tabBtn, activeTab === "farmers" && styles.tabBtnActive]}
+              onPress={() => onTabChange("farmers")}
+              activeOpacity={0.8}
+            >
+              <MaterialCommunityIcons
+                name="sprout-outline"
+                size={16}
+                color={activeTab === "farmers" ? "#fff" : "#6B7280"}
+                style={{ marginRight: 6 }}
+              />
+              <Text style={[styles.tabText, activeTab === "farmers" && styles.tabTextActive]}>
+                Farmers ({farmerSelectedCount})
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Search Box */}
           <View style={styles.partySearchWrap}>
             <TextInput
               style={styles.partySearchInput}
-              placeholder="Search party name or mobile"
+              placeholder={
+                activeTab === "dealers"
+                  ? "Search dealer name or mobile..."
+                  : "Search farmer, village, or crop..."
+              }
               placeholderTextColor="#8E8E8E"
-              value={query}
-              onChangeText={onQueryChange}
+              value={activeTab === "dealers" ? partyQuery : farmerQuery}
+              onChangeText={activeTab === "dealers" ? onPartyQueryChange : onFarmerQueryChange}
             />
             <MaterialIcons name="search" size={22} color="#7367F0" />
           </View>
-          <ScrollView
-            contentContainerStyle={[
-              styles.partyList,
-              { paddingBottom: Math.max(insets.bottom, 14) + 24 },
-            ]}
-          >
-            {items.length === 0 ? (
-              <Text style={styles.noParties}>No parties found</Text>
-            ) : (
-              items.map((item) => {
-                const checked = !!selected[item.id];
-                return (
-                  <TouchableOpacity
-                    key={item.id}
-                    style={styles.partyRowItem}
-                    onPress={() => onToggle(item.id)}
-                  >
-                    <MaterialCommunityIcons
-                      name={
-                        checked
-                          ? "checkbox-marked-outline"
-                          : "checkbox-blank-outline"
-                      }
-                      size={22}
-                      color="#7367F0"
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.partyRowText}>{item.name}</Text>
-                      {item.mobile ? (
-                        <Text style={styles.partyRowSub}>{item.mobile}</Text>
-                      ) : null}
-                    </View>
-                  </TouchableOpacity>
-                );
-              })
-            )}
-          </ScrollView>
+
+          {/* Quick Select Actions */}
+          <View style={styles.selectionQuickActions}>
+            <TouchableOpacity
+              style={styles.quickActionBtn}
+              onPress={() => {
+                if (activeTab === "dealers") {
+                  parties.forEach((p) => onToggleParty(p.id));
+                } else {
+                  farmers.forEach((f) => onToggleFarmer(f.id));
+                }
+              }}
+            >
+              <Text style={styles.quickActionText}>Toggle All Shown</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Content List */}
+          {activeTab === "dealers" ? (
+            <ScrollView
+              contentContainerStyle={[
+                styles.partyList,
+                { paddingBottom: Math.max(insets.bottom, 14) + 24 },
+              ]}
+            >
+              {parties.length === 0 ? (
+                <Text style={styles.noParties}>No dealers found in this location</Text>
+              ) : (
+                parties.map((item) => {
+                  const checked = !!selectedParties[item.id];
+                  return (
+                    <TouchableOpacity
+                      key={item.id}
+                      style={styles.partyRowItem}
+                      onPress={() => onToggleParty(item.id)}
+                    >
+                      <MaterialCommunityIcons
+                        name={
+                          checked
+                            ? "checkbox-marked-outline"
+                            : "checkbox-blank-outline"
+                        }
+                        size={22}
+                        color="#7367F0"
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.partyRowText}>{item.name}</Text>
+                        {item.mobile ? (
+                          <Text style={styles.partyRowSub}>{item.mobile}</Text>
+                        ) : null}
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })
+              )}
+            </ScrollView>
+          ) : (
+            <ScrollView
+              contentContainerStyle={[
+                styles.partyList,
+                { paddingBottom: Math.max(insets.bottom, 14) + 24 },
+              ]}
+            >
+              {farmersLoading ? (
+                <View style={{ paddingVertical: 40, alignItems: "center" }}>
+                  <ActivityIndicator size="small" color="#7367F0" />
+                  <Text style={{ marginTop: 8, color: "#6B7280", fontSize: 13 }}>
+                    Loading farmers...
+                  </Text>
+                </View>
+              ) : farmers.length === 0 ? (
+                <Text style={styles.noParties}>
+                  No farmers registered in selected location yet.
+                </Text>
+              ) : (
+                farmers.map((item) => {
+                  const checked = !!selectedFarmers[item.id];
+                  return (
+                    <TouchableOpacity
+                      key={item.id}
+                      style={styles.partyRowItem}
+                      onPress={() => onToggleFarmer(item.id)}
+                    >
+                      <MaterialCommunityIcons
+                        name={
+                          checked
+                            ? "checkbox-marked-outline"
+                            : "checkbox-blank-outline"
+                        }
+                        size={22}
+                        color="#7367F0"
+                      />
+                      <View style={{ flex: 1 }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                          <Text style={styles.partyRowText}>{item.name}</Text>
+                          {item.total_land_acres ? (
+                            <Text style={{ fontSize: 11, color: "#7367F0", fontWeight: "700" }}>
+                              {item.total_land_acres} Acres
+                            </Text>
+                          ) : null}
+                        </View>
+                        {item.father_or_husband_name || item.area?.name || item.district?.name ? (
+                          <Text style={styles.farmerVillageText}>
+                            {[
+                              item.father_or_husband_name ? `S/O ${item.father_or_husband_name}` : null,
+                              item.area?.name ? `Area: ${item.area.name}` : null,
+                              item.district?.name ? `Dist: ${item.district.name}` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" • ")}
+                          </Text>
+                        ) : null}
+                        {item.major_crops ? (
+                          <View style={styles.farmerCropBadge}>
+                            <MaterialCommunityIcons name="sprout" size={11} color="#059669" style={{ marginRight: 3 }} />
+                            <Text style={styles.farmerCropText}>{item.major_crops}</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })
+              )}
+            </ScrollView>
+          )}
         </View>
       </View>
     </Modal>
@@ -1146,5 +1375,56 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#7367F0",
     fontWeight: "700",
+  },
+  tabContainer: {
+    flexDirection: "row",
+    backgroundColor: "#F3F4F6",
+    marginHorizontal: 14,
+    marginTop: 10,
+    borderRadius: 10,
+    padding: 3,
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    alignItems: "center",
+    borderRadius: 8,
+  },
+  tabBtnActive: {
+    backgroundColor: "#fff",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  tabText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#6B7280",
+  },
+  tabTextActive: {
+    color: "#7367F0",
+    fontWeight: "800",
+  },
+  farmerCropBadge: {
+    backgroundColor: "#ECFDF5",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: "#A7F3D0",
+    alignSelf: "flex-start",
+    marginTop: 4,
+  },
+  farmerCropText: {
+    fontSize: 11,
+    color: "#065F46",
+    fontWeight: "700",
+  },
+  farmerVillageText: {
+    fontSize: 11,
+    color: "#4B5563",
+    marginTop: 2,
   },
 });

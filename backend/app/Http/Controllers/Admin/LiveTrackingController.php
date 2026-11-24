@@ -36,8 +36,8 @@ class LiveTrackingController extends Controller
      */
     public function index()
     {
-        // Check if user has permission to view tracking
-        if (!DataScope::canView('visits')) {
+        // Check if user has permission to view tracking (supports tracking.view, tracking scope, or fallback to visits)
+        if (!DataScope::canView('tracking') && !DataScope::canView('visits')) {
             abort(403, 'You do not have permission to view live tracking');
         }
 
@@ -88,7 +88,7 @@ class LiveTrackingController extends Controller
     public function getRouteHistory(Request $request, int $userId): JsonResponse
     {
         // Check if requesting user can view this worker
-        $scopedUserIds = DataScope::visibleUserIds('visits', auth()->user());
+        $scopedUserIds = DataScope::trackingVisibleUserIds(auth()->user());
         
         if ($scopedUserIds !== null && !in_array($userId, $scopedUserIds)) {
             return response()->json([
@@ -114,7 +114,7 @@ class LiveTrackingController extends Controller
     public function getUserStats(Request $request, int $userId): JsonResponse
     {
         // Check permissions
-        $scopedUserIds = DataScope::visibleUserIds('visits', auth()->user());
+        $scopedUserIds = DataScope::trackingVisibleUserIds(auth()->user());
         
         if ($scopedUserIds !== null && !in_array($userId, $scopedUserIds)) {
             return response()->json([

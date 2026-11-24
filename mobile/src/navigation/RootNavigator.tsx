@@ -49,6 +49,8 @@ import ReportScreen from "../screens/ReportScreen";
 import NotificationsScreen from "../screens/NotificationsScreen";
 import UserProfileScreen from "../screens/UserProfileScreen";
 import ApprovalsHubScreen from "../screens/admin/ApprovalsHubScreen";
+import FarmerListScreen from "../screens/FarmerListScreen";
+import AddFarmerScreen from "../screens/AddFarmerScreen";
 
 export type RootStackParamList = {
   ApprovalsHub: undefined;
@@ -58,13 +60,21 @@ export type RootStackParamList = {
   DayStart: undefined;
   DayEnd: undefined;
   DealerList: undefined;
+  FarmerList: undefined;
+  AddFarmer: undefined;
   ProductList: undefined;
   Notifications: undefined;
   Visit: {
-    partyId: number;
-    partyName: string;
-    partyMobile: string | null;
-    partyAddress: string | null;
+    partyId?: number;
+    partyName?: string;
+    partyMobile?: string | null;
+    partyAddress?: string | null;
+    visitType?: "party" | "farmer";
+    farmerId?: number;
+    farmerName?: string;
+    farmerArea?: string | null;
+    farmerVillage?: string | null;
+    farmerMobile?: string | null;
   };
   Order: {
     visitId?: number | null;
@@ -114,13 +124,21 @@ export type AppStackParamList = {
   DayStart: undefined;
   DayEnd: undefined;
   DealerList: undefined;
+  FarmerList: undefined;
+  AddFarmer: undefined;
   ProductList: undefined;
   Notifications: undefined;
   Visit: {
-    partyId: number;
-    partyName: string;
-    partyMobile: string | null;
-    partyAddress: string | null;
+    partyId?: number;
+    partyName?: string;
+    partyMobile?: string | null;
+    partyAddress?: string | null;
+    visitType?: "party" | "farmer";
+    farmerId?: number;
+    farmerName?: string;
+    farmerArea?: string | null;
+    farmerVillage?: string | null;
+    farmerMobile?: string | null;
   };
   Order: {
     visitId?: number | null;
@@ -182,6 +200,8 @@ function AppNavigator() {
           <AppStack.Screen name="DayStart" component={DayStartScreen} />
           <AppStack.Screen name="DayEnd" component={DayEndScreen} />
           <AppStack.Screen name="DealerList" component={DealerListScreen} />
+          <AppStack.Screen name="FarmerList" component={FarmerListScreen} />
+          <AppStack.Screen name="AddFarmer" component={AddFarmerScreen} />
           <AppStack.Screen name="ProductList" component={ProductListScreen} />
           <AppStack.Screen name="Visit" component={VisitScreen} />
           <AppStack.Screen name="Order" component={OrderScreen} />

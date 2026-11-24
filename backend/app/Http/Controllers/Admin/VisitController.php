@@ -19,6 +19,9 @@ class VisitController extends Controller
         $query = Visit::visibleToUser()
             ->with([
                 'party:id,party_code,name,owner_name,mobile,address,city,state,latitude,longitude',
+                'farmer:id,farmer_code,name,father_or_husband_name,mobile,address,district_id,area_id,state,latitude,longitude',
+                'farmer.district:id,name',
+                'farmer.area:id,name',
                 'user:id,name,employee_id',
                 'user.roles:id,name',
             ])
@@ -31,6 +34,21 @@ class VisitController extends Controller
                 $query->where('user_id', $request->employee_id);
             } else {
                 $query->whereRaw('1=0');
+            }
+        }
+
+        if ($request->filled('visit_type')) {
+            if ($request->visit_type === 'farmer') {
+                $query->where(function ($q) {
+                    $q->where('visit_type', 'farmer')->orWhereNotNull('farmer_id');
+                });
+            } elseif ($request->visit_type === 'party') {
+                $query->where(function ($q) {
+                    $q->where('visit_type', 'party')
+                      ->orWhere(function ($sq) {
+                          $sq->whereNull('visit_type')->whereNotNull('party_id');
+                      });
+                });
             }
         }
 
@@ -52,6 +70,7 @@ class VisitController extends Controller
                 $q->where('notes', 'like', "%{$search}%")
                   ->orWhere('purpose', 'like', "%{$search}%")
                   ->orWhereHas('party', fn($pq) => $pq->where('name', 'like', "%{$search}%")->orWhere('party_code', 'like', "%{$search}%"))
+                  ->orWhereHas('farmer', fn($fq) => $fq->where('name', 'like', "%{$search}%")->orWhere('farmer_code', 'like', "%{$search}%")->orWhere('mobile', 'like', "%{$search}%"))
                   ->orWhereHas('user', fn($uq) => $uq->where('name', 'like', "%{$search}%"));
             });
         }
@@ -107,19 +126,30 @@ class VisitController extends Controller
             return response()->json([
                 'success' => true,
                 'records' => $visits->map(function ($visit) {
+                    $isFarmer = $visit->isFarmerVisit();
+                    $destLat = $isFarmer ? $visit->farmer?->latitude : $visit->party?->latitude;
+                    $destLng = $isFarmer ? $visit->farmer?->longitude : $visit->party?->longitude;
+                    $destName = $isFarmer ? ($visit->farmer?->name ?? 'Unknown Farmer') : ($visit->party?->name ?? '—');
+                    $destCode = $isFarmer ? ($visit->farmer?->farmer_code ?? '') : ($visit->party?->party_code ?? '');
+                    $destArea = $isFarmer ? ($visit->farmer?->area?->name ?? '') : ($visit->party?->city ?? '');
+
                     $distMeters = $this->calculateDistanceInMeters(
                         $visit->check_in_lat,
                         $visit->check_in_lng,
-                        $visit->party?->latitude,
-                        $visit->party?->longitude
+                        $destLat,
+                        $destLng
                     );
 
                     return [
                         'id'             => $visit->id,
-                        'party_name'     => $visit->party?->name ?? '—',
-                        'party_code'     => $visit->party?->party_code ?? '',
-                        'party_lat'      => $visit->party?->latitude,
-                        'party_lng'      => $visit->party?->longitude,
+                        'visit_type'     => $isFarmer ? 'farmer' : 'party',
+                        'party_name'     => $destName,
+                        'entity_name'    => $destName,
+                        'party_code'     => $destCode,
+                        'entity_code'    => $destCode,
+                        'party_lat'      => $destLat,
+                        'party_lng'      => $destLng,
+                        'entity_area'    => $destArea,
                         'user_name'      => $visit->user ? $visit->user->name_with_role : 'Unknown',
                         'check_in_time'  => $visit->check_in_time ? $visit->check_in_time->format('d M Y, h:i A') : 'Pending',
                         'check_in_lat'   => $visit->check_in_lat,
@@ -184,22 +214,23 @@ class VisitController extends Controller
             fputcsv($file, [
                 'Visit ID',
                 'Date',
+                'Visit Type',
                 'Field Worker',
                 'Employee ID',
                 'Designation',
-                'Party / Mart Code',
-                'Party / Mart Name',
-                'Party Owner',
+                'Destination Code',
+                'Destination Name',
+                'Contact Person',
                 'Mobile',
                 'Address',
-                'City',
+                'City / Area',
                 'State',
-                'Mart Actual Latitude',
-                'Mart Actual Longitude',
+                'Destination Latitude',
+                'Destination Longitude',
                 'Check-In Time',
                 'Check-In Latitude',
                 'Check-In Longitude',
-                'Distance from Mart',
+                'Distance from Destination',
                 'Check-Out Time',
                 'Check-Out Latitude',
                 'Check-Out Longitude',
@@ -219,28 +250,40 @@ class VisitController extends Controller
                         $duration = $hours > 0 ? "{$hours}h {$mins}m" : "{$mins}m";
                     }
 
+                    $isFarmer = $visit->isFarmerVisit();
+                    $destLat = $isFarmer ? $visit->farmer?->latitude : $visit->party?->latitude;
+                    $destLng = $isFarmer ? $visit->farmer?->longitude : $visit->party?->longitude;
+                    $destCode = $isFarmer ? ($visit->farmer?->farmer_code ?? '') : ($visit->party?->party_code ?? '');
+                    $destName = $isFarmer ? ($visit->farmer?->name ?? 'Unknown Farmer') : ($visit->party?->name ?? '—');
+                    $destOwner = $isFarmer ? ($visit->farmer?->father_or_husband_name ? 'S/O ' . $visit->farmer->father_or_husband_name : '—') : ($visit->party?->owner_name ?? '—');
+                    $destMobile = $isFarmer ? ($visit->farmer?->mobile ?? '—') : ($visit->party?->mobile ?? '—');
+                    $destAddress = $isFarmer ? ($visit->farmer?->address ?? '—') : ($visit->party?->address ?? '—');
+                    $destCity = $isFarmer ? ($visit->farmer?->area?->name ?? '') : ($visit->party?->city ?? '—');
+                    $destState = $isFarmer ? ($visit->farmer?->state ?? '—') : ($visit->party?->state ?? '—');
+
                     $distMeters = $this->calculateDistanceInMeters(
                         $visit->check_in_lat,
                         $visit->check_in_lng,
-                        $visit->party?->latitude,
-                        $visit->party?->longitude
+                        $destLat,
+                        $destLng
                     );
 
                     fputcsv($file, [
                         $visit->id,
                         $visit->check_in_time ? $visit->check_in_time->format('Y-m-d') : ($visit->created_at ? $visit->created_at->format('Y-m-d') : ''),
+                        $isFarmer ? 'Farmer' : 'Dealer / Party',
                         $visit->user?->name ?? '—',
                         $visit->user?->employee_id ?? '—',
                         $visit->user?->roles->first()?->name ?? '—',
-                        $visit->party?->party_code ?? '',
-                        $visit->party?->name ?? '—',
-                        $visit->party?->owner_name ?? '—',
-                        $visit->party?->mobile ?? '—',
-                        $visit->party?->address ?? '—',
-                        $visit->party?->city ?? '—',
-                        $visit->party?->state ?? '—',
-                        $visit->party?->latitude ?? '—',
-                        $visit->party?->longitude ?? '—',
+                        $destCode,
+                        $destName,
+                        $destOwner,
+                        $destMobile,
+                        $destAddress,
+                        $destCity,
+                        $destState,
+                        $destLat ?? '—',
+                        $destLng ?? '—',
                         $visit->check_in_time ? $visit->check_in_time->format('d M Y, h:i A') : 'Pending',
                         $visit->check_in_lat ?? '—',
                         $visit->check_in_lng ?? '—',

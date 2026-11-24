@@ -10,6 +10,7 @@ import RootNavigator from "./src/navigation/RootNavigator";
 import { navigationRef, navigateToNotificationTarget } from "./src/navigation/navigationRef";
 import { fetchUnreadCount } from "./src/api/notifications";
 import { LocationTrackingService } from "./src/services/LocationTrackingService";
+import { getAuthToken } from "./src/auth/tokenStore";
 
 /**
  * App Entry Point
@@ -60,12 +61,35 @@ export default function App() {
     }).catch(() => {});
 
     // 🔥 5. Auto-resume location tracking if Day Start is active
-    LocationTrackingService.isTrackingActive().then((isActive) => {
+    // CRITICAL: Check backend API, not just local storage (survives logout/login)
+    LocationTrackingService.isTrackingActive().then(async (isActive) => {
       if (isActive) {
-        console.log("🔄 [App] Auto-resuming location tracking");
+        console.log("🔄 [App] Auto-resuming location tracking (local flag found)");
         LocationTrackingService.startTracking().catch((error) => {
           console.error("[App] Failed to auto-resume tracking:", error);
         });
+      } else {
+        // Check backend API if user has active Day Start
+        try {
+          const token = await getAuthToken();
+          if (!token) return; // Not logged in
+          
+          const response = await fetch(`${process.env.EXPO_PUBLIC_API_URL}/day/status`, {
+            headers: {
+              'Accept': 'application/json',
+              'Authorization': `Bearer ${token}`,
+            },
+          });
+          const data = await response.json();
+          
+          if (data.success && data.day_start && !data.day_end) {
+            // Day Start is active in backend but local flag missing (e.g. after logout/login)
+            console.log("🔄 [App] Day Start active in backend - restarting tracking");
+            await LocationTrackingService.startTracking();
+          }
+        } catch (error) {
+          console.error("[App] Failed to check Day Start status:", error);
+        }
       }
     }).catch(() => {});
 

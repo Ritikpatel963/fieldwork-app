@@ -259,13 +259,24 @@
             @csrf
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
                 <div>
-                    <label class="form-label">Geofence Check-In Distance Radius (Meters) <span class="text-rose-500">*</span></label>
+                    <label class="form-label">Dealer / Shop Geofence Check-In Radius (Meters) <span class="text-rose-500">*</span></label>
                     <input type="number" name="geofence_radius_meters" min="50" max="5000" step="25"
                            value="{{ $settings['geofence_radius_meters']['setting_value'] ?? '300' }}"
                            required class="form-input" />
                     <p class="text-xs text-ink-500 mt-1">
-                        Maximum distance (in meters) allowed between the rep's phone GPS and the customer's registered location to check in.
-                        <br><span class="text-amber-700 font-medium">Recommended: 250m – 500m</span> to prevent false rejections due to mobile GPS drift in dense markets, indoor shops, or under tin roofs.
+                        Maximum distance (in meters) allowed between the rep's phone GPS and the dealer/shop location to check in.
+                        <br><span class="text-amber-700 font-medium">Recommended: 250m – 500m</span> to absorb urban GPS drift and indoor shops.
+                    </p>
+                </div>
+
+                <div>
+                    <label class="form-label">Farmer Farmland Geofence Check-In Radius (Meters) <span class="text-rose-500">*</span></label>
+                    <input type="number" name="farmer_geofence_radius_meters" min="100" max="10000" step="50"
+                           value="{{ $settings['farmer_geofence_radius_meters']['setting_value'] ?? '1500' }}"
+                           required class="form-input" />
+                    <p class="text-xs text-ink-500 mt-1">
+                        Maximum distance (in meters) allowed between the rep's phone GPS and the farmer's registered land location.
+                        <br><span class="text-emerald-700 font-medium">Recommended: 1000m – 2000m (1km – 2km)</span> to allow field reps to check in anywhere across vast multi-acre agricultural fields.
                     </p>
                 </div>
             </div>

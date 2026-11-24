@@ -50,7 +50,9 @@ class LocationTrackingService
                 }
 
                 // Check for duplicate (same location within 10 seconds)
-                $recordedAt = Carbon::parse($location['recorded_at']);
+                // Line 51
+                $recordedAt = Carbon::parse($location['recorded_at'])->setTimezone(config('app.timezone'));
+
                 $exists = GpsTrackingLog::where('user_id', $userId)
                     ->where('latitude', $location['latitude'])
                     ->where('longitude', $location['longitude'])
@@ -113,8 +115,8 @@ class LocationTrackingService
     {
         $requestingUser = $requestingUser ?? auth()->user();
 
-        // Get scoped user IDs
-        $scopedUserIds = DataScope::visibleUserIds('visits', $requestingUser);
+        // Get scoped user IDs (supports tracking.view-all, tracking.view-team, tracking.view-own, fallback to visits)
+        $scopedUserIds = DataScope::trackingVisibleUserIds($requestingUser);
 
         // Subquery to get latest location ID for each user
         $latestLocationIds = GpsTrackingLog::select('id')

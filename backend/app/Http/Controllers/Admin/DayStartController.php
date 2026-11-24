@@ -256,7 +256,7 @@ class DayStartController extends Controller
             ->with(['user', 'tourPurpose', 'tourType', 'vehicleType', 'party', 'approvedBy'])
             ->findOrFail($id);
 
-        $visits = Visit::with('party')
+        $visits = Visit::with(['party', 'farmer'])
             ->where('user_id', $dayStart->user_id)
             ->where('day_start_id', $dayStart->id)
             ->orderBy('check_in_time', 'desc')

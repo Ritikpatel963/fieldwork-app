@@ -31,10 +31,12 @@ TaskManager.defineTask(LOCATION_TASK_NAME, async ({ data, error }: any) => {
       const queue: LocationPoint[] = queueStr ? JSON.parse(queueStr) : [];
 
       locations.forEach((loc: any) => {
+        const timestamp = new Date().toISOString();
+        console.log(`[BackgroundTask] Using current time: ${timestamp}`);
         queue.push({
           latitude: loc.coords.latitude,
           longitude: loc.coords.longitude,
-          recorded_at: new Date(loc.timestamp).toISOString(),
+          recorded_at: timestamp,
           battery_level: null,
           accuracy: loc.coords.accuracy,
         });
@@ -151,7 +153,7 @@ export class LocationTrackingService {
         timeInterval: settings.time_interval * 1000, // Convert seconds to milliseconds
         distanceInterval: settings.distance_interval, // In meters
         foregroundService: {
-          notificationTitle: "AMPL Fieldwork - Location Tracking",
+          notificationTitle: "KCPL Solution - Location Tracking",
           notificationBody: "Tracking your location for field visits",
           notificationColor: "#667eea",
         },

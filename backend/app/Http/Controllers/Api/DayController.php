@@ -121,10 +121,12 @@ class DayController extends Controller
                 'area_id' => 'nullable|exists:areas,id',
                 'area_ids' => 'nullable|array',
                 'area_ids.*' => 'exists:areas,id',
-                'area_name_custom' => 'nullable|string|max:255',
+                'area_name_custom' => 'nullable|string',
                 'party_ids' => 'nullable|array',
                 'party_ids.*' => 'exists:customers,id',
-                'visit_place' => 'nullable|string|max:500',
+                'farmer_ids' => 'nullable|array',
+                'farmer_ids.*' => 'exists:farmers,id',
+                'visit_place' => 'nullable|string',
                 'remarks' => 'nullable|string|max:1000',
                 'start_latitude' => 'nullable|numeric',
                 'start_longitude' => 'nullable|numeric',
@@ -174,7 +176,11 @@ class DayController extends Controller
                 $areaNames = \App\Models\Area::whereIn('id', $request->area_ids)->pluck('name')->toArray();
                 if (!empty($areaNames)) {
                     $joinedNames = implode(', ', $areaNames);
-                    $areaCustom = $areaCustom ? ($areaCustom . ' (' . $joinedNames . ')') : $joinedNames;
+                    if (!$areaCustom || trim($areaCustom) === trim($joinedNames)) {
+                        $areaCustom = $joinedNames;
+                    } else {
+                        $areaCustom = $areaCustom . ' (' . $joinedNames . ')';
+                    }
                 }
             }
 

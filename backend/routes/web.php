@@ -142,6 +142,36 @@ Route::prefix('admin')->name('admin.')->group(function () {
             Route::delete('/{id}', [PartyController::class, 'destroy'])->middleware('permission:customers.delete')->name('destroy');
         });
 
+        // ── Farmer Management ──────────────────────────────────────────────────
+        Route::prefix('farmers')->name('farmers.')->group(function () {
+            // Read-only — requires farmers.view, farmers.manage, or team/all/own scopes
+            Route::middleware('permission:farmers.view|farmers.manage|farmers.view-team|farmers.view-all|farmers.view-own')->group(function () {
+                Route::get('/', [\App\Http\Controllers\Admin\FarmerController::class, 'index'])->name('index');
+                Route::get('/data', [\App\Http\Controllers\Admin\FarmerController::class, 'data'])->name('data');
+                Route::get('/export', [\App\Http\Controllers\Admin\FarmerController::class, 'exportCsv'])->name('export');
+                Route::get('/{id}', [\App\Http\Controllers\Admin\FarmerController::class, 'show'])->name('show');
+                Route::get('/{id}/assignment-history', [\App\Http\Controllers\Admin\FarmerController::class, 'assignmentHistory'])->name('assignment-history');
+            });
+
+            // Create — requires farmers.create or farmers.manage
+            Route::middleware('permission:farmers.create|farmers.manage')->group(function () {
+                Route::get('/create/new', [\App\Http\Controllers\Admin\FarmerController::class, 'create'])->name('create');
+                Route::post('/', [\App\Http\Controllers\Admin\FarmerController::class, 'store'])->name('store');
+            });
+
+            // Edit / Assign / Toggle — requires farmers.edit or farmers.manage
+            Route::middleware('permission:farmers.edit|farmers.manage|farmers.assign|farmers.toggle-status')->group(function () {
+                Route::get('/{id}/edit', [\App\Http\Controllers\Admin\FarmerController::class, 'edit'])->name('edit');
+                Route::put('/{id}', [\App\Http\Controllers\Admin\FarmerController::class, 'update'])->name('update');
+                Route::post('/{id}/reset-location', [\App\Http\Controllers\Admin\FarmerController::class, 'resetLocation'])->name('reset-location');
+                Route::patch('/{id}/toggle-status', [\App\Http\Controllers\Admin\FarmerController::class, 'toggleStatus'])->name('toggle-status');
+                Route::post('/assign', [\App\Http\Controllers\Admin\FarmerController::class, 'assign'])->name('assign');
+            });
+
+            // Delete — requires farmers.delete or farmers.manage
+            Route::delete('/{id}', [\App\Http\Controllers\Admin\FarmerController::class, 'destroy'])->middleware('permission:farmers.delete|farmers.manage')->name('destroy');
+        });
+
         // ── Transaction Management ────────────────────────────────────────────
         Route::get('/transactions', [TransactionController::class, 'index'])->middleware('permission:transactions.view')->name('transactions.index');
 
@@ -166,7 +196,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('/visits', [\App\Http\Controllers\Admin\VisitController::class, 'index'])->middleware('permission:visits.view|visits.view-team|visits.view-all|visits.view-own|visits.manage')->name('visits.index');
 
         // ── Live Location Tracking ────────────────────────────────────────────
-        Route::prefix('tracking')->name('tracking.')->middleware('permission:visits.view|visits.view-team|visits.view-all|visits.view-own')->group(function () {
+        Route::prefix('tracking')->name('tracking.')->middleware('permission:tracking.view|tracking.view-all|tracking.view-team|tracking.view-own')->group(function () {
             Route::get('/live', [\App\Http\Controllers\Admin\LiveTrackingController::class, 'index'])->name('live');
             Route::get('/api/latest-locations', [\App\Http\Controllers\Admin\LiveTrackingController::class, 'getLatestLocations'])->name('api.latest-locations');
             Route::get('/api/active-workers', [\App\Http\Controllers\Admin\LiveTrackingController::class, 'getActiveWorkers'])->name('api.active-workers');

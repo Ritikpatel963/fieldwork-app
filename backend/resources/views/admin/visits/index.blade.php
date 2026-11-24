@@ -11,16 +11,23 @@
     dateFrom: '{{ request('date_from') }}',
     dateTo: '{{ request('date_to') }}',
     employeeId: '{{ request('employee_id') }}',
+    visitType: '{{ request('visit_type') }}',
     status: '{{ request('status') }}',
     search: '{{ request('search') }}',
     loading: false,
     records: {{ Js::from($visits->map(function($visit) {
+        $isFarmer = $visit->isFarmerVisit();
+        $destLat = $isFarmer ? $visit->farmer?->latitude : $visit->party?->latitude;
+        $destLng = $isFarmer ? $visit->farmer?->longitude : $visit->party?->longitude;
+        $destName = $isFarmer ? ($visit->farmer?->name ?? 'Unknown Farmer') : ($visit->party?->name ?? '—');
+        $destCode = $isFarmer ? ($visit->farmer?->farmer_code ?? '') : ($visit->party?->party_code ?? $visit->party?->code ?? '');
+
         $distance = '—';
-        if ($visit->check_in_lat && $visit->check_in_lng && $visit->party?->latitude && $visit->party?->longitude) {
+        if ($visit->check_in_lat && $visit->check_in_lng && $destLat && $destLng) {
             $earthRadius = 6371000;
-            $latDelta = deg2rad((float)$visit->party->latitude - (float)$visit->check_in_lat);
-            $lonDelta = deg2rad((float)$visit->party->longitude - (float)$visit->check_in_lng);
-            $a = sin($latDelta / 2) * sin($latDelta / 2) + cos(deg2rad((float)$visit->check_in_lat)) * cos(deg2rad((float)$visit->party->latitude)) * sin($lonDelta / 2) * sin($lonDelta / 2);
+            $latDelta = deg2rad((float)$destLat - (float)$visit->check_in_lat);
+            $lonDelta = deg2rad((float)$destLng - (float)$visit->check_in_lng);
+            $a = sin($latDelta / 2) * sin($latDelta / 2) + cos(deg2rad((float)$visit->check_in_lat)) * cos(deg2rad((float)$destLat)) * sin($lonDelta / 2) * sin($lonDelta / 2);
             $c = 2 * atan2(sqrt($a), sqrt(1 - $a));
             $m = round($earthRadius * $c);
             $distance = $m < 1000 ? "{$m} m" : round($m / 1000, 2) . " km";
@@ -28,10 +35,13 @@
 
         return [
             'id'             => $visit->id,
-            'party_name'     => $visit->party?->name ?? '—',
-            'party_code'     => $visit->party?->party_code ?? $visit->party?->code ?? '',
-            'party_lat'      => $visit->party?->latitude,
-            'party_lng'      => $visit->party?->longitude,
+            'visit_type'     => $isFarmer ? 'farmer' : 'party',
+            'party_name'     => $destName,
+            'entity_name'    => $destName,
+            'party_code'     => $destCode,
+            'entity_code'    => $destCode,
+            'party_lat'      => $destLat,
+            'party_lng'      => $destLng,
             'user_name'      => $visit->user?->name ?? 'Unknown',
             'check_in_time'  => $visit->check_in_time ? $visit->check_in_time->format('d M Y, h:i A') : 'Pending',
             'check_in_lat'   => $visit->check_in_lat,
@@ -62,6 +72,7 @@
             if (this.dateFrom) params.append('date_from', this.dateFrom);
             if (this.dateTo) params.append('date_to', this.dateTo);
             if (this.employeeId) params.append('employee_id', this.employeeId);
+            if (this.visitType) params.append('visit_type', this.visitType);
             if (this.status) params.append('status', this.status);
             if (this.search) params.append('search', this.search);
             params.append('page', page);
@@ -88,6 +99,7 @@
         this.dateFrom = '';
         this.dateTo = '';
         this.employeeId = '';
+        this.visitType = '';
         this.status = '';
         this.search = '';
         this.fetchRecords(1);
@@ -98,6 +110,7 @@
         if (this.dateFrom) params.append('date_from', this.dateFrom);
         if (this.dateTo) params.append('date_to', this.dateTo);
         if (this.employeeId) params.append('employee_id', this.employeeId);
+        if (this.visitType) params.append('visit_type', this.visitType);
         if (this.status) params.append('status', this.status);
         if (this.search) params.append('search', this.search);
         const query = params.toString();
@@ -165,7 +178,7 @@
             {{-- Search --}}
             <div class="relative flex-1 min-w-[200px]">
                 <x-lucide-search class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400 pointer-events-none" />
-                <input type="text" x-model="search" @input.debounce.350ms="fetchRecords(1)" @keydown.enter.prevent="fetchRecords(1)" placeholder="Search party name, code, purpose, notes..." class="form-input text-xs pl-9 pr-8 h-[38px] w-full">
+                <input type="text" x-model="search" @input.debounce.350ms="fetchRecords(1)" @keydown.enter.prevent="fetchRecords(1)" placeholder="Search party or farmer name, code, purpose, notes..." class="form-input text-xs pl-9 pr-8 h-[38px] w-full">
                 <button type="button"
                         x-show="search"
                         @click="search = ''; fetchRecords(1)"
@@ -183,8 +196,8 @@
             </button>
         </div>
 
-        {{-- Filters Grid (4 Columns, exactly like Day Starts) --}}
-        <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {{-- Filters Grid (5 Columns with Destination Type) --}}
+        <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
                 <label class="form-label">Date From</label>
                 <input type="date" x-model="dateFrom" @change="fetchRecords(1)" class="form-input text-xs h-[38px] w-full">
@@ -198,6 +211,16 @@
                 placeholder="All Field Workers"
                 :options="$employees->mapWithKeys(fn($e) => [$e->id => $e->name . ' (' . ($e->role_name ?? 'Field Worker') . ')'])"
                 model="employeeId"
+                change="fetchRecords(1)"
+            />
+            <x-filter-select
+                label="Destination Type"
+                placeholder="All Destinations"
+                :options="[
+                    'party' => 'Dealer Visits',
+                    'farmer' => 'Farmer Visits'
+                ]"
+                model="visitType"
                 change="fetchRecords(1)"
             />
             <x-filter-select
@@ -229,7 +252,7 @@
         <table class="data-table">
             <thead>
                 <tr>
-                    <th>Party (Customer)</th>
+                    <th>Visited Destination</th>
                     <th>Field Worker</th>
                     <th>Check In</th>
                     <th>Check Out</th>
@@ -242,13 +265,27 @@
                 <template x-for="visit in records" :key="visit.id">
                     <tr class="hover:bg-surface-muted/60 transition-colors">
                         <td>
-                            <div class="font-semibold text-ink-900" x-text="visit.party_name"></div>
-                            <template x-if="visit.party_code">
-                                <div class="text-xs text-ink-400 font-mono" x-text="visit.party_code"></div>
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                <template x-if="visit.visit_type === 'farmer'">
+                                    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                        <x-lucide-tractor class="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                        <span>Farmer</span>
+                                    </span>
+                                </template>
+                                <template x-if="visit.visit_type !== 'farmer'">
+                                    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                        <x-lucide-store class="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                                        <span>Dealer</span>
+                                    </span>
+                                </template>
+                                <span class="font-semibold text-ink-900" x-text="visit.entity_name || visit.party_name"></span>
+                            </div>
+                            <template x-if="visit.entity_code || visit.party_code">
+                                <div class="text-xs text-ink-400 font-mono mt-0.5" x-text="visit.entity_code || visit.party_code"></div>
                             </template>
                             <template x-if="visit.party_lat && visit.party_lng">
-                                <div class="text-[11px] text-slate-500 font-mono mt-0.5 flex items-center gap-1" title="Mart Actual Coordinates">
-                                    <span class="text-emerald-600 font-sans font-medium text-[10px]">Mart:</span>
+                                <div class="text-[11px] text-slate-500 font-mono mt-0.5 flex items-center gap-1" title="Destination Actual Coordinates">
+                                    <span class="text-emerald-600 font-sans font-medium text-[10px]" x-text="visit.visit_type === 'farmer' ? 'Farm GPS:' : 'Mart GPS:'"></span>
                                     <span x-text="`${parseFloat(visit.party_lat).toFixed(5)}, ${parseFloat(visit.party_lng).toFixed(5)}`"></span>
                                 </div>
                             </template>

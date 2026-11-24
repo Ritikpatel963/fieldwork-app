@@ -29,6 +29,8 @@ class DataScope
         'customers'     => ['parties', 'party', 'customers', 'customer'],
         'party'         => ['parties', 'party', 'customers', 'customer'],
         'parties'       => ['parties', 'party', 'customers', 'customer'],
+        'farmer'        => ['farmer', 'farmers'],
+        'farmers'       => ['farmer', 'farmers'],
         'employee'      => ['employee', 'employees'],
         'employees'     => ['employee', 'employees'],
         'expense'       => ['expense', 'expenses'],
@@ -61,6 +63,8 @@ class DataScope
         'product_demo'  => ['product-demo', 'product_demo'],
         'activity'      => ['activity', 'activities'],
         'activities'    => ['activity', 'activities'],
+        'tracking'      => ['tracking', 'live-tracking'],
+        'live-tracking' => ['tracking', 'live-tracking'],
         'fuel-rate'     => ['fuel-rate', 'fuel-rates', 'fuel_rate', 'fuel_rates'],
         'fuel-rates'    => ['fuel-rate', 'fuel-rates', 'fuel_rate', 'fuel_rates'],
     ];
@@ -181,6 +185,29 @@ class DataScope
     }
 
     /**
+     * Resolve visible user IDs for Live Location Tracking.
+     * Checks tracking permissions (tracking.view-all, tracking.view-team, tracking.view-own, tracking.view);
+     * if none are explicitly assigned to the user, gracefully falls back to visits permissions for backward compatibility.
+     *
+     * @param User|null $user
+     * @return array|null null = see all workers, array = scoped worker IDs
+     */
+    public static function trackingVisibleUserIds(?User $user = null): ?array
+    {
+        $user = $user ?? auth('sanctum')->user() ?? auth()->user() ?? request()?->user();
+        if (!$user) return [];
+
+        if ($user->hasRole(['Super Admin', 'Admin', 'admin', 'super_admin'])) {
+            return null;
+        }
+
+        $hasTrackingScope = $user->can('tracking.view-all') || $user->can('tracking.view-team') || $user->can('tracking.view-own');
+        $module = $hasTrackingScope ? 'tracking' : 'visits';
+
+        return static::visibleUserIds($module, $user);
+    }
+
+    /**
      * Returns array of user IDs the logged-in user is authorized to ACTION (Approve, Reject, or Edit).
      * STRICT HIERARCHY RULE: Subordinates ONLY. A user can NEVER approve, reject, or administrative-edit themselves.
      *
@@ -258,8 +285,29 @@ class DataScope
     }
 
     /**
+     * Applies farmer data scoping: strictly restricts to actively assigned farmers or submitted by user.
+     */
+    public static function applyFarmers(Builder $query): Builder
+    {
+        $user = auth('sanctum')->user() ?? auth()->user() ?? request()?->user();
+        if ($user && $user->hasRole(['Super Admin', 'super_admin', 'Admin', 'admin', 'MD', 'md'])) {
+            return $query;
+        }
+
+        $visibleIds = static::visibleUserIds('farmers', $user);
+        if ($visibleIds !== null) {
+            $query->where(function ($q) use ($visibleIds) {
+                $q->whereHas('assignments', function ($sq) use ($visibleIds) {
+                    $sq->whereIn('employee_id', $visibleIds)->where('is_active', true);
+                })->orWhereIn('submitted_by', $visibleIds);
+            });
+        }
+        return $query;
+    }
+
+    /**
      * Returns a scoped User query for employee assignment dropdowns.
-     * Only returns users the logged-in user is allowed to assign parties to.
+     * Only returns users the logged-in user is allowed to assign parties/farmers to.
      */
     public static function assignableUsers(): Builder
     {
@@ -271,8 +319,8 @@ class DataScope
             return User::where('is_active', true);
         }
 
-        // Has parties.assign → can assign to their visible scoped users
-        if ($user->can('parties.assign') || $user->can('customers.manage')) {
+        // Has parties.assign or farmers.assign → can assign to their visible scoped users
+        if ($user->can('parties.assign') || $user->can('customers.manage') || $user->can('farmers.assign') || $user->can('farmers.manage')) {
             $ids = static::visibleUserIds('parties');
             return User::whereIn('id', $ids ?? [])->where('is_active', true);
         }

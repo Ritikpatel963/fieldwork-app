@@ -819,7 +819,7 @@
                     <thead>
                         <tr>
                             <th>Time</th>
-                            <th>Party Visited</th>
+                            <th>Visited Place / Person</th>
                             <th>Status</th>
                             <th>Consultation Notes / Purpose</th>
                             <th class="text-right">Photo</th>
@@ -839,12 +839,36 @@
                                     @endif
                                 </td>
                                 <td>
-                                    <div class="font-semibold text-slate-900">{{ $visit->party->name ?? 'Unknown' }}</div>
-                                    @if($visit->party?->city || $visit->party?->mobile)
-                                        <div class="text-xs text-slate-500">
-                                            {{ $visit->party->city ?? '' }}
-                                            {{ $visit->party->mobile ? '• ' . $visit->party->mobile : '' }}
+                                    @if($visit->visit_type === 'farmer' || $visit->farmer_id)
+                                        <div class="flex items-center gap-1.5 mb-1">
+                                            <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                <x-lucide-tractor class="w-3.5 h-3.5 text-emerald-600" />
+                                                <span>Farmer</span>
+                                            </span>
+                                            @if($visit->farmer?->major_crops)
+                                                <span class="text-xs text-slate-500 font-medium">({{ $visit->farmer->major_crops }})</span>
+                                            @endif
                                         </div>
+                                        <div class="font-semibold text-slate-900">{{ $visit->farmer->name ?? 'Unknown Farmer' }}</div>
+                                        <div class="text-xs text-slate-500">
+                                            {{ $visit->farmer?->area?->name ? 'Area: ' . $visit->farmer->area->name : ($visit->farmer?->village ?? '') }}
+                                            {{ $visit->farmer?->district?->name ? '• ' . $visit->farmer->district->name : '' }}
+                                            {{ $visit->farmer?->mobile ? '• ' . $visit->farmer->mobile : '' }}
+                                        </div>
+                                    @else
+                                        <div class="flex items-center gap-1.5 mb-1">
+                                            <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                                <x-lucide-store class="w-3.5 h-3.5 text-indigo-600" />
+                                                <span>Dealer</span>
+                                            </span>
+                                        </div>
+                                        <div class="font-semibold text-slate-900">{{ $visit->party->name ?? 'Unknown' }}</div>
+                                        @if($visit->party?->city || $visit->party?->mobile)
+                                            <div class="text-xs text-slate-500">
+                                                {{ $visit->party->city ?? '' }}
+                                                {{ $visit->party->mobile ? '• ' . $visit->party->mobile : '' }}
+                                            </div>
+                                        @endif
                                     @endif
                                 </td>
                                 <td>

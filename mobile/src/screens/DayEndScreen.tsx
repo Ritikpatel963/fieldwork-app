@@ -34,15 +34,7 @@ export default function DayEndScreen() {
   const [kmPhotoUri, setKmPhotoUri] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // ── Camera / Gallery ──────────────────────────────────────────────────────
-  async function showPhotoOptions() {
-    Alert.alert("Upload Meter Photo", "Choose option", [
-      { text: "Camera", onPress: pickFromCamera },
-      { text: "Gallery", onPress: pickFromGallery },
-      { text: "Cancel", style: "cancel" },
-    ]);
-  }
-
+  // ── Camera Only ────────────────────────────────────────────────────────────
   async function pickFromCamera() {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
     if (status !== "granted") {
@@ -50,14 +42,6 @@ export default function DayEndScreen() {
       return;
     }
     const result = await ImagePicker.launchCameraAsync({ quality: 0.7 });
-    if (!result.canceled && result.assets[0]) {
-      const optimized = await optimizeImageForUpload(result.assets[0].uri);
-      setKmPhotoUri(optimized);
-    }
-  }
-
-  async function pickFromGallery() {
-    const result = await ImagePicker.launchImageLibraryAsync({ quality: 0.7 });
     if (!result.canceled && result.assets[0]) {
       const optimized = await optimizeImageForUpload(result.assets[0].uri);
       setKmPhotoUri(optimized);
@@ -206,7 +190,7 @@ export default function DayEndScreen() {
           <TouchableOpacity
             style={styles.cameraWrap}
             activeOpacity={0.85}
-            onPress={showPhotoOptions}
+            onPress={pickFromCamera}
           >
             {kmPhotoUri ? (
               <View style={styles.photoPreviewWrap}>
@@ -216,7 +200,7 @@ export default function DayEndScreen() {
                 />
                 <TouchableOpacity
                   style={styles.retakeBtn}
-                  onPress={showPhotoOptions}
+                  onPress={pickFromCamera}
                 >
                   <MaterialIcons name="camera-alt" size={16} color="#fff" />
                   <Text style={styles.retakeText}>Retake</Text>

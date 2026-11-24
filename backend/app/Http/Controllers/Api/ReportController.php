@@ -110,14 +110,22 @@ class ReportController extends Controller
         // ── 4. Aggregate Key Performance Indicators (KPIs) ──────────────────────
         
         // A. Visits
-        $visitsCount = Visit::whereIn('user_id', $targetIds)
-            ->whereBetween('created_at', [$startDate, $endDate])
-            ->count();
+        $visitsBase = Visit::whereIn('user_id', $targetIds)
+            ->whereBetween('created_at', [$startDate, $endDate]);
 
-        $completedVisitsCount = Visit::whereIn('user_id', $targetIds)
-            ->whereBetween('created_at', [$startDate, $endDate])
+        $visitsCount = (clone $visitsBase)->count();
+
+        $completedVisitsCount = (clone $visitsBase)
             ->whereNotNull('check_out_time')
             ->count();
+
+        $farmerVisitsCount = (clone $visitsBase)
+            ->where(function ($q) {
+                $q->where('visit_type', 'farmer')->orWhereNotNull('farmer_id');
+            })
+            ->count();
+
+        $partyVisitsCount = max(0, $visitsCount - $farmerVisitsCount);
 
         // B. Orders
         $ordersQuery = Order::whereIn('user_id', $targetIds)
@@ -243,22 +251,53 @@ class ReportController extends Controller
             usort($breakdown, fn($a, $b) => ($b['visits_count'] + $b['orders_count']) <=> ($a['visits_count'] + $a['orders_count']));
         }
 
-        // Fetch recent visits & activity history with notes, party, and user
-        $recentVisits = Visit::whereIn('user_id', $targetIds)
+        // ── 6. Paginated Recent Visits & Activity History ──────────────────────
+        // Support pagination for large datasets (month/year filters with 1000+ visits)
+        $perPage = min(50, max(10, (int) $request->input('per_page', 20)));
+        $page = max(1, (int) $request->input('page', 1));
+        
+        $visitsQuery = Visit::whereIn('user_id', $targetIds)
             ->whereBetween('created_at', [$startDate, $endDate])
-            ->with(['party', 'user'])
-            ->orderBy('created_at', 'desc')
-            ->limit(50)
+            ->with([
+                'party:id,name,party_code,city',
+                'farmer:id,name,farmer_code,village,area_id,district_id',
+                'farmer.area:id,name',
+                'farmer.district:id,name',
+                'user:id,name'
+            ])
+            ->orderBy('created_at', 'desc');
+        
+        // Get total count for pagination
+        $totalVisits = $visitsQuery->count();
+        $totalPages = (int) ceil($totalVisits / $perPage);
+        $hasMore = $page < $totalPages;
+        
+        $recentVisits = $visitsQuery
+            ->skip(($page - 1) * $perPage)
+            ->take($perPage)
             ->get()
             ->map(function ($v) {
+                $isFarmer = ($v->visit_type === 'farmer' || !empty($v->farmer_id));
+                $entityName = $isFarmer
+                    ? ($v->farmer?->name ?? 'Farmer Visit')
+                    : ($v->party?->name ?? 'Dealer Visit');
+                $entityCode = $isFarmer ? ($v->farmer?->farmer_code ?? null) : ($v->party?->party_code ?? null);
+                $entityLocation = $isFarmer
+                    ? ($v->farmer?->area?->name ?? $v->farmer?->village ?? $v->farmer?->district?->name ?? null)
+                    : ($v->party?->city ?? null);
+
                 return [
                     'type'            => 'visit',
                     'id'              => $v->id,
-                    'title'           => $v->party ? $v->party->name : 'Visit',
-                    'party_name'      => $v->party ? $v->party->name : null,
-                    'party_city'      => $v->party ? $v->party->city : null,
+                    'visit_type'      => $isFarmer ? 'farmer' : 'party',
+                    'title'           => $entityName,
+                    'party_name'      => $entityName,
+                    'entity_name'     => $entityName,
+                    'entity_code'     => $entityCode,
+                    'party_city'      => $entityLocation,
+                    'entity_location' => $entityLocation,
                     'user_name'       => $v->user ? $v->user->name : null,
-                    'subtitle'        => $v->purpose ?? 'General Visit',
+                    'subtitle'        => $v->purpose ?? ($isFarmer ? 'Farmer Field Visit' : 'Dealer Visit'),
                     'purpose'         => $v->purpose,
                     'notes'           => $v->notes ?? $v->remarks ?? null,
                     'time'            => $v->check_in_time ? $v->check_in_time->format('h:i A') : $v->created_at->format('h:i A'),
@@ -287,6 +326,8 @@ class ReportController extends Controller
                 'kpis'           => [
                     'visits_count'             => $visitsCount,
                     'completed_visits_count'   => $completedVisitsCount,
+                    'party_visits_count'       => $partyVisitsCount,
+                    'farmer_visits_count'      => $farmerVisitsCount,
                     'orders_count'             => $ordersCount,
                     'orders_value'             => $ordersValue,
                     'payments_count'           => $paymentsCount,
@@ -303,6 +344,14 @@ class ReportController extends Controller
                 ],
                 'breakdown'      => $breakdown,
                 'activities'     => $recentVisits,
+                // Pagination metadata
+                'pagination'     => [
+                    'current_page' => $page,
+                    'per_page'     => $perPage,
+                    'total'        => $totalVisits,
+                    'total_pages'  => $totalPages,
+                    'has_more'     => $hasMore,
+                ],
             ],
         ]);
     }

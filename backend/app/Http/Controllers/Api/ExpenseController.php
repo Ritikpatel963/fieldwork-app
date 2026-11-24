@@ -222,7 +222,7 @@ class ExpenseController extends Controller
         $validator = Validator::make($request->all(), [
             'category_id' => 'required|exists:expense_categories,id',
             'amount' => 'required|numeric|min:1',
-            'bill_photo' => 'required|image|max:20480',
+            'bill_photo' => 'nullable|image|max:20480',
             'date' => [
                 'nullable',
                 'date_format:Y-m-d',
@@ -288,18 +288,21 @@ class ExpenseController extends Controller
             }
         }
 
-        // Secure file upload with validation
-        try {
-            $imagePath = $this->uploadService->upload(
-                $request->file('bill_photo'),
-                'expenses',
-                'document'  // Allows images and PDFs (10MB max)
-            );
-        } catch (\InvalidArgumentException $e) {
-            return response()->json([
-                'success' => false,
-                'message' => $e->getMessage()
-            ], 422);
+        // Secure file upload with validation (optional)
+        $imagePath = null;
+        if ($request->hasFile('bill_photo')) {
+            try {
+                $imagePath = $this->uploadService->upload(
+                    $request->file('bill_photo'),
+                    'expenses',
+                    'document'  // Allows images and PDFs (10MB max)
+                );
+            } catch (\InvalidArgumentException $e) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage()
+                ], 422);
+            }
         }
 
         $expense = ExpenseBill::create([

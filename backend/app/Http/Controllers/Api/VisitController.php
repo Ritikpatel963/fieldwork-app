@@ -80,7 +80,7 @@ class VisitController extends Controller
     }
 
     /**
-     * Get active visit for a specific party.
+     * Get active visit for a specific party or farmer.
      */
     public function status(Request $request, $partyId)
     {
@@ -91,6 +91,51 @@ class VisitController extends Controller
 
         if (!$dayStart) {
             return response()->json(['success' => false, 'message' => 'Day not started.']);
+        }
+
+        $isFarmer = $request->query('visit_type') === 'farmer' || $request->query('type') === 'farmer' || $request->filled('farmer_id');
+        $farmerId = $isFarmer ? ($request->query('farmer_id') ?: $partyId) : null;
+
+        if ($isFarmer) {
+            // Check if there's an ongoing visit for this farmer
+            $activeVisit = Visit::where('day_start_id', $dayStart->id)
+                ->where('farmer_id', $farmerId)
+                ->where('status', 'pending')
+                ->first();
+
+            // Check if there's ANY active visit that is not this farmer
+            $otherActiveVisit = Visit::where('day_start_id', $dayStart->id)
+                ->where('status', 'pending')
+                ->where(function ($q) use ($farmerId) {
+                    $q->whereNull('farmer_id')->orWhere('farmer_id', '!=', $farmerId);
+                })
+                ->first();
+
+            // Recent completed visits with notes for this farmer
+            $recentVisitsQuery = Visit::where('farmer_id', $farmerId)
+                ->where('status', 'completed')
+                ->whereNotNull('notes')
+                ->where('notes', '!=', '');
+
+            $totalConsultations = (clone $recentVisitsQuery)->count();
+
+            $recentVisits = $recentVisitsQuery
+                ->with('user:id,name')
+                ->orderByDesc('check_out_time')
+                ->limit(5)
+                ->get(['id', 'user_id', 'party_id', 'farmer_id', 'check_in_time', 'check_out_time', 'notes', 'purpose'])
+                ->map(function ($v) {
+                    $v->source = 'visit';
+                    return $v;
+                });
+
+            return response()->json([
+                'success' => true,
+                'active_visit' => $activeVisit,
+                'has_other_active_visit' => (bool)$otherActiveVisit,
+                'recent_visits' => $recentVisits,
+                'total_consultations' => $totalConsultations,
+            ]);
         }
 
         // Check if there's an ongoing visit for this party
@@ -166,14 +211,19 @@ class VisitController extends Controller
     }
 
     /**
-     * Get paginated visit / consultation history for a party.
+     * Get paginated visit / consultation history for a party or farmer.
      */
     public function partyHistory(Request $request, $partyId)
     {
         $perPage = max(1, min(100, (int) $request->input('per_page', 10)));
+        $isFarmer = $request->query('visit_type') === 'farmer' || $request->query('type') === 'farmer' || $request->filled('farmer_id');
+        $farmerId = $isFarmer ? ($request->query('farmer_id') ?: $partyId) : null;
         
-        $query = Visit::where('party_id', $partyId)
-            ->where('status', 'completed')
+        $query = $isFarmer
+            ? Visit::where('farmer_id', $farmerId)
+            : Visit::where('party_id', $partyId);
+
+        $query->where('status', 'completed')
             ->whereNotNull('notes')
             ->where('notes', '!=', '')
             ->with('user:id,name')
@@ -187,7 +237,7 @@ class VisitController extends Controller
             });
         }
 
-        $paginated = $query->paginate($perPage, ['id', 'user_id', 'party_id', 'check_in_time', 'check_out_time', 'notes', 'purpose']);
+        $paginated = $query->paginate($perPage, ['id', 'user_id', 'party_id', 'farmer_id', 'check_in_time', 'check_out_time', 'notes', 'purpose']);
 
         $items = collect($paginated->items())->map(function ($v) {
             $v->source = 'visit';
@@ -211,7 +261,9 @@ class VisitController extends Controller
     public function checkIn(Request $request)
     {
         $request->validate([
-            'party_id' => 'required|exists:customers,id',
+            'visit_type' => 'nullable|string|in:party,farmer',
+            'party_id' => 'required_without:farmer_id|nullable|exists:customers,id',
+            'farmer_id' => 'required_without:party_id|nullable|exists:farmers,id',
             'lat' => 'nullable|numeric',
             'lng' => 'nullable|numeric',
             'purpose' => 'nullable|string',
@@ -242,25 +294,34 @@ class VisitController extends Controller
             return response()->json(['success' => false, 'message' => 'You already have an ongoing visit.'], 400);
         }
 
-        $customer = Customer::findOrFail($request->party_id);
+        $visitType = $request->input('visit_type') ?? ($request->filled('farmer_id') ? 'farmer' : 'party');
+
+        if ($visitType === 'farmer') {
+            $targetModel = \App\Models\Farmer::findOrFail($request->farmer_id);
+            $maxRadius = (int) app(\App\Services\SettingsService::class)->get('farmer_geofence_radius_meters', 1500);
+            $targetLabel = 'farmer';
+        } else {
+            $targetModel = Customer::findOrFail($request->party_id);
+            $maxRadius = (int) app(\App\Services\SettingsService::class)->get('geofence_radius_meters', 300);
+            $targetLabel = 'party';
+        }
 
         if ($request->lat && $request->lng) {
-            $hasCoords = !empty($customer->latitude) && !empty($customer->longitude) && !((float)$customer->latitude == 0.0 && (float)$customer->longitude == 0.0);
+            $hasCoords = !empty($targetModel->latitude) && !empty($targetModel->longitude) && !((float)$targetModel->latitude == 0.0 && (float)$targetModel->longitude == 0.0);
             if (!$hasCoords) {
                 // First visit or after location reset: Auto-capture location
-                $customer->update([
+                $targetModel->update([
                     'latitude' => $request->lat,
                     'longitude' => $request->lng,
                 ]);
             } else {
-                // Enforce configurable geo-fence (default 300m to absorb real-world mobile GPS drift)
-                $distance = $this->getDistanceInMeters($request->lat, $request->lng, $customer->latitude, $customer->longitude);
-                $maxRadius = (int) app(\App\Services\SettingsService::class)->get('geofence_radius_meters', 300);
+                // Enforce configurable geo-fence
+                $distance = $this->getDistanceInMeters($request->lat, $request->lng, $targetModel->latitude, $targetModel->longitude);
                 if ($distance > $maxRadius) {
                     $metersAway = (int) round($distance);
                     return response()->json([
                         'success'     => false,
-                        'message'     => "You are {$metersAway}m away from the party. You must be within {$maxRadius}m to check in.",
+                        'message'     => "You are {$metersAway}m away from the {$targetLabel}. You must be within {$maxRadius}m to check in.",
                         'distance'    => $metersAway,
                         'max_allowed' => $maxRadius,
                     ], 403);
@@ -288,7 +349,9 @@ class VisitController extends Controller
         $visit = Visit::create([
             'user_id' => $user->id,
             'day_start_id' => $dayStart->id,
-            'party_id' => $request->party_id,
+            'party_id' => $visitType === 'party' ? $request->party_id : null,
+            'farmer_id' => $visitType === 'farmer' ? $request->farmer_id : null,
+            'visit_type' => $visitType,
             'purpose' => $request->purpose,
             'notes' => $request->notes ?? $request->remarks,
             'check_in_time' => Carbon::now(),

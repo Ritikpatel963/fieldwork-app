@@ -144,7 +144,7 @@ import { getAuthToken } from "../auth/tokenStore";
 export const submitExpense = async (
   categoryId: number,
   amount: string,
-  photoUri: string,
+  photoUri?: string | null,
   items?: ExpenseItemInput[],
   date?: string
 ): Promise<any> => {
@@ -159,15 +159,17 @@ export const submitExpense = async (
     form.append("items_json", JSON.stringify(items));
   }
   
-  const filename = photoUri.split("/").pop() ?? "expense_photo.jpg";
-  const ext = filename.split(".").pop()?.toLowerCase() ?? "jpg";
-  const mime = ext === "png" ? "image/png" : "image/jpeg";
-  
-  form.append("bill_photo", {
-    uri: photoUri,
-    name: filename,
-    type: mime,
-  } as any);
+  if (photoUri && !photoUri.startsWith("http")) {
+    const filename = photoUri.split("/").pop() ?? "expense_photo.jpg";
+    const ext = filename.split(".").pop()?.toLowerCase() ?? "jpg";
+    const mime = ext === "png" ? "image/png" : "image/jpeg";
+    
+    form.append("bill_photo", {
+      uri: photoUri,
+      name: filename,
+      type: mime,
+    } as any);
+  }
 
   const res = await fetch(`${API_BASE_URL}${API_PREFIX}/expenses`, {
     method: "POST",

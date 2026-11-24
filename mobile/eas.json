@@ -14,7 +14,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://amplfield.kisanogram.com"
+        "EXPO_PUBLIC_API_URL": "https://amplsolution.kisanogram.com"
       }
     },
     "production": {
@@ -22,7 +22,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://amplfield.kisanogram.com"
+        "EXPO_PUBLIC_API_URL": "https://amplsolution.kisanogram.com"
       }
     }
   },

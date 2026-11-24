@@ -237,10 +237,6 @@ export default function AddExpenseScreen() {
       showWarning("Amount Required", "Please enter a valid expense amount.");
       return;
     }
-    if (!photoUri) {
-      showWarning("Receipt Photo Required", "Photo proof is mandatory for expense claims.");
-      return;
-    }
 
     setSubmitting(true);
     try {
@@ -429,7 +425,14 @@ export default function AddExpenseScreen() {
             editable={!isStationery}
           />
 
-          <Text style={[styles.fieldLabel, { marginTop: 16 }]}>Bill Photo (Mandatory)</Text>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 16 }}>
+            <Text style={styles.fieldLabel}>Bill Photo (Optional)</Text>
+            {photoUri ? (
+              <TouchableOpacity onPress={() => setPhotoUri(null)}>
+                <Text style={{ fontSize: 12, fontWeight: "700", color: "#EF4444" }}>Remove Photo</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
           <TouchableOpacity style={styles.cameraWrap} activeOpacity={0.85} onPress={showPhotoOptions}>
             {photoUri ? (
               <View style={styles.photoPreviewWrap}>
@@ -441,7 +444,7 @@ export default function AddExpenseScreen() {
             ) : (
               <View style={styles.cameraPlaceholder}>
                 <MaterialCommunityIcons name="camera-plus" size={40} color="#7367F0" />
-                <Text style={styles.cameraHint}>Take a clear photo of the bill</Text>
+                <Text style={styles.cameraHint}>Take a photo of the bill (Optional)</Text>
               </View>
             )}
           </TouchableOpacity>

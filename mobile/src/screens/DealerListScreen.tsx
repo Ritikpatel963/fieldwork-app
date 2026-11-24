@@ -7,6 +7,7 @@ import {
   Alert,
   Dimensions,
   FlatList,
+  Linking,
   Modal,
   RefreshControl,
   ScrollView,
@@ -28,6 +29,7 @@ const ACTIONS: {
   label: string;
   icon: keyof typeof MaterialCommunityIcons.glyphMap;
 }[] = [
+  { label: "Call Party", icon: "phone" },
   { label: "Phone Order", icon: "phone-plus" },
   { label: "Visit", icon: "map-marker-outline" },
   { label: "Party History", icon: "history" },
@@ -442,7 +444,13 @@ export default function DealerListScreen() {
         position={menuPosition}
         onDismiss={() => setMenuDealer(null)}
         onAction={(action, dealer) => {
-          if (action === "Phone Order") {
+          if (action === "Call Party") {
+            if (dealer.mobile) {
+              Linking.openURL(`tel:${dealer.mobile}`);
+            } else {
+              Alert.alert("No Phone Number", "This party does not have a registered mobile number.");
+            }
+          } else if (action === "Phone Order") {
             navigation.navigate("Order", {
               partyId: dealer.id,
               partyName: dealer.name,

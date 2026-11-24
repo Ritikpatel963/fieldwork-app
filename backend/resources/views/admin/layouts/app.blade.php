@@ -107,7 +107,7 @@
                     </a>
                     @endcanany
 
-                    @canany(['visits.view', 'visits.view-team', 'visits.view-all', 'visits.view-own'])
+                    @canany(['tracking.view', 'tracking.view-team', 'tracking.view-all', 'tracking.view-own'])
                     <a href="{{ route('admin.tracking.live') }}"
                        class="sidebar-link {{ request()->routeIs('admin.tracking.*') ? 'sidebar-link-active' : '' }}"
                        :title="sidebarCollapsed ? 'Live Tracking' : ''">
@@ -154,6 +154,15 @@
                        :title="sidebarCollapsed ? 'Parties' : ''">
                         <x-lucide-users class="w-5 h-5 shrink-0" />
                         <span x-show="!sidebarCollapsed" class="truncate">Parties</span>
+                    </a>
+                    @endcanany
+
+                    @canany(['farmers.view', 'farmers.manage', 'farmers.view-team', 'farmers.view-all', 'farmers.view-own'])
+                    <a href="{{ route('admin.farmers.index') }}"
+                       class="sidebar-link {{ request()->routeIs('admin.farmers.*') ? 'sidebar-link-active' : '' }}"
+                       :title="sidebarCollapsed ? 'Farmers' : ''">
+                        <x-lucide-tractor class="w-5 h-5 shrink-0" />
+                        <span x-show="!sidebarCollapsed" class="truncate">Farmers</span>
                     </a>
                     @endcanany
 

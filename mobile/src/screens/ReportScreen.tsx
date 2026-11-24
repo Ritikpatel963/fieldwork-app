@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Modal,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -52,6 +53,7 @@ export default function ReportScreen() {
   const [datePickerType, setDatePickerType] = useState<"start" | "end" | null>(null);
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"visits" | "team">("visits");
+  const [visitTypeFilter, setVisitTypeFilter] = useState<"all" | "party" | "farmer">("all");
 
   // Data
   const [reportData, setReportData] = useState<ReportSummaryResponse | null>(null);
@@ -245,6 +247,23 @@ export default function ReportScreen() {
                 </View>
                 <Text style={styles.kpiNumber}>{kpis?.visits_count ?? 0}</Text>
                 <Text style={styles.kpiTitle}>Visits Completed</Text>
+                
+                {/* Farmer & Shop Breakdown */}
+                <View style={styles.kpiVisitBreakdownWrap}>
+                  <View style={styles.kpiVisitBreakdownItem}>
+                    <MaterialCommunityIcons name="storefront-outline" size={12} color="#6366F1" />
+                    <Text style={styles.kpiVisitBreakdownText}>
+                      Shop: <Text style={{ fontWeight: "800", color: "#4338CA" }}>{kpis?.party_visits_count ?? 0}</Text>
+                    </Text>
+                  </View>
+                  <View style={styles.kpiVisitBreakdownItem}>
+                    <MaterialCommunityIcons name="tractor" size={12} color="#059669" />
+                    <Text style={styles.kpiVisitBreakdownText}>
+                      Farmer: <Text style={{ fontWeight: "800", color: "#065F46" }}>{kpis?.farmer_visits_count ?? 0}</Text>
+                    </Text>
+                  </View>
+                </View>
+
                 <Text style={styles.kpiSub}>
                   {kpis?.completed_visits_count ?? 0} full check-outs
                 </Text>
@@ -438,11 +457,24 @@ export default function ReportScreen() {
               ) : (
                 // Visits & Activity List with Sale / Visit Notes
                 (() => {
-                  const items: RecentActivityItem[] =
+                  const allItems: RecentActivityItem[] =
                     reportData?.activities ??
                     (!reportData?.is_multi_user ? (reportData?.breakdown as RecentActivityItem[]) : []);
 
-                  if (items.length === 0) {
+                  const totalPartyVisits = allItems.filter(
+                    (i) => i.visit_type === "party" || !i.visit_type
+                  ).length;
+                  const totalFarmerVisits = allItems.filter(
+                    (i) => i.visit_type === "farmer"
+                  ).length;
+
+                  const filteredItems = allItems.filter((i) => {
+                    if (visitTypeFilter === "farmer") return i.visit_type === "farmer";
+                    if (visitTypeFilter === "party") return i.visit_type !== "farmer";
+                    return true;
+                  });
+
+                  if (allItems.length === 0) {
                     return (
                       <View style={styles.emptyWrap}>
                         <MaterialCommunityIcons name="storefront-outline" size={44} color="#CBD5E1" />
@@ -454,45 +486,146 @@ export default function ReportScreen() {
                     );
                   }
 
-                  return items.map((act) => (
-                    <View key={act.id} style={styles.visitCard}>
-                      {/* Header: Party Name & Status */}
-                      <View style={styles.visitHeaderRow}>
-                        <View style={styles.visitIconWrap}>
-                          <MaterialCommunityIcons name="storefront-outline" size={20} color={PURPLE} />
-                        </View>
-                        <View style={styles.visitPartyInfo}>
-                          <Text style={styles.visitPartyName} numberOfLines={1}>
-                            {act.party_name || act.title}
-                          </Text>
-                          {act.party_city ? (
-                            <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-                              <MaterialIcons name="place" size={12} color="#6B7280" />
-                              <Text style={styles.visitPartyCity}>{act.party_city}</Text>
-                            </View>
-                          ) : null}
-                        </View>
-                        <View
+                  return (
+                    <View>
+                      {/* Sub-filter tabs: All | Shop Visits | Farmer Visits */}
+                      <View style={styles.visitFilterTabsRow}>
+                        <TouchableOpacity
                           style={[
-                            styles.activityBadge,
-                            act.is_success ? styles.badgeSuccess : styles.badgePending,
+                            styles.visitFilterTab,
+                            visitTypeFilter === "all" && styles.visitFilterTabActive,
                           ]}
+                          onPress={() => setVisitTypeFilter("all")}
+                        >
+                          <Text
+                            style={[
+                              styles.visitFilterTabText,
+                              visitTypeFilter === "all" && styles.visitFilterTabTextActive,
+                            ]}
+                          >
+                            All ({allItems.length})
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[
+                            styles.visitFilterTab,
+                            visitTypeFilter === "party" && styles.visitFilterTabActive,
+                          ]}
+                          onPress={() => setVisitTypeFilter("party")}
                         >
                           <MaterialCommunityIcons
-                            name={act.is_success ? "check-circle" : "clock-outline"}
+                            name="storefront-outline"
                             size={13}
-                            color={act.is_success ? "#059669" : "#D97706"}
+                            color={visitTypeFilter === "party" ? "#FFFFFF" : PURPLE}
                           />
                           <Text
                             style={[
-                              styles.activityBadgeText,
-                              act.is_success ? styles.badgeSuccessText : styles.badgePendingText,
+                              styles.visitFilterTabText,
+                              visitTypeFilter === "party" && styles.visitFilterTabTextActive,
                             ]}
                           >
-                            {act.status}
+                            Shop ({totalPartyVisits})
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[
+                            styles.visitFilterTab,
+                            visitTypeFilter === "farmer" && styles.visitFilterTabActive,
+                          ]}
+                          onPress={() => setVisitTypeFilter("farmer")}
+                        >
+                          <MaterialCommunityIcons
+                            name="tractor"
+                            size={13}
+                            color={visitTypeFilter === "farmer" ? "#FFFFFF" : "#059669"}
+                          />
+                          <Text
+                            style={[
+                              styles.visitFilterTabText,
+                              visitTypeFilter === "farmer" && styles.visitFilterTabTextActive,
+                            ]}
+                          >
+                            Farmer ({totalFarmerVisits})
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      {filteredItems.length === 0 ? (
+                        <View style={styles.emptyWrap}>
+                          <MaterialCommunityIcons
+                            name={visitTypeFilter === "farmer" ? "tractor" : "storefront-outline"}
+                            size={44}
+                            color="#CBD5E1"
+                          />
+                          <Text style={styles.emptyTitle}>
+                            No {visitTypeFilter === "farmer" ? "farmer" : "shop"} visits in this filter
                           </Text>
                         </View>
-                      </View>
+                      ) : (
+                        filteredItems.map((act) => {
+                          const isFarmer = act.visit_type === "farmer";
+                          return (
+                            <View key={act.id} style={styles.visitCard}>
+                              {/* Header: Party / Farmer Name & Badges */}
+                              <View style={styles.visitHeaderRow}>
+                                <View style={[styles.visitIconWrap, isFarmer && { backgroundColor: "#ECFDF5" }]}>
+                                  <MaterialCommunityIcons
+                                    name={isFarmer ? "tractor" : "storefront-outline"}
+                                    size={20}
+                                    color={isFarmer ? "#059669" : PURPLE}
+                                  />
+                                </View>
+                                <View style={styles.visitPartyInfo}>
+                                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexWrap: "wrap", marginBottom: 3 }}>
+                                    <View style={isFarmer ? styles.farmerVisitBadge : styles.shopVisitBadge}>
+                                      <MaterialCommunityIcons
+                                        name={isFarmer ? "tractor" : "storefront-outline"}
+                                        size={10}
+                                        color={isFarmer ? "#059669" : PURPLE}
+                                      />
+                                      <Text style={isFarmer ? styles.farmerVisitBadgeText : styles.shopVisitBadgeText}>
+                                        {isFarmer ? "Farmer" : "Shop / Dealer"}
+                                      </Text>
+                                    </View>
+                                    {act.entity_code ? (
+                                      <View style={styles.entityCodeBadge}>
+                                        <Text style={styles.entityCodeBadgeText}>{act.entity_code}</Text>
+                                      </View>
+                                    ) : null}
+                                  </View>
+                                  <Text style={styles.visitPartyName} numberOfLines={1}>
+                                    {act.entity_name || act.party_name || act.title}
+                                  </Text>
+                                  {(act.entity_location || act.party_city) ? (
+                                    <View style={{ flexDirection: "row", alignItems: "center", gap: 3, marginTop: 1 }}>
+                                      <MaterialIcons name="place" size={12} color="#6B7280" />
+                                      <Text style={styles.visitPartyCity}>{act.entity_location || act.party_city}</Text>
+                                    </View>
+                                  ) : null}
+                                </View>
+                                <View
+                                  style={[
+                                    styles.activityBadge,
+                                    act.is_success ? styles.badgeSuccess : styles.badgePending,
+                                  ]}
+                                >
+                                  <MaterialCommunityIcons
+                                    name={act.is_success ? "check-circle" : "clock-outline"}
+                                    size={13}
+                                    color={act.is_success ? "#059669" : "#D97706"}
+                                  />
+                                  <Text
+                                    style={[
+                                      styles.activityBadgeText,
+                                      act.is_success ? styles.badgeSuccessText : styles.badgePendingText,
+                                    ]}
+                                  >
+                                    {act.status}
+                                  </Text>
+                                </View>
+                              </View>
 
                       {/* Meta Info Grid: Worker, Time, Purpose */}
                       <View style={styles.visitMetaGrid}>
@@ -556,8 +689,12 @@ export default function ReportScreen() {
                         </View>
                       ) : null}
                     </View>
-                  ));
-                })()
+                  );
+                })
+              )}
+            </View>
+          );
+        })()
               )}
             </View>
           </>
@@ -893,6 +1030,103 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: "#94A3B8",
     marginTop: 4,
+  },
+  kpiVisitBreakdownWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginTop: 5,
+    marginBottom: 4,
+    flexWrap: "wrap",
+  },
+  kpiVisitBreakdownItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    backgroundColor: "#F8FAFC",
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    borderRadius: 4,
+    borderWidth: 0.5,
+    borderColor: "#E2E8F0",
+  },
+  kpiVisitBreakdownText: {
+    fontSize: 9.5,
+    fontWeight: "600",
+    color: "#64748B",
+  },
+  visitFilterTabsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 12,
+  },
+  visitFilterTab: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: "#F1F5F9",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+  },
+  visitFilterTabActive: {
+    backgroundColor: PURPLE,
+    borderColor: PURPLE,
+  },
+  visitFilterTabText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#475569",
+  },
+  visitFilterTabTextActive: {
+    color: "#FFFFFF",
+  },
+  farmerVisitBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 4,
+    backgroundColor: "#ECFDF5",
+    borderWidth: 0.5,
+    borderColor: "#A7F3D0",
+  },
+  farmerVisitBadgeText: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: "#059669",
+  },
+  shopVisitBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 4,
+    backgroundColor: "#EEF2FF",
+    borderWidth: 0.5,
+    borderColor: "#C7D2FE",
+  },
+  shopVisitBadgeText: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: PURPLE,
+  },
+  entityCodeBadge: {
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    borderRadius: 3,
+    backgroundColor: "#F1F5F9",
+  },
+  entityCodeBadgeText: {
+    fontSize: 9.5,
+    fontWeight: "600",
+    color: "#64748B",
+    fontFamily: Platform.OS === "ios" ? "Courier" : "monospace",
   },
   sectionCard: {
     backgroundColor: "#FFFFFF",

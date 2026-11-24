@@ -124,6 +124,11 @@ export default function DashboardScreen() {
       icon: "account-group-outline",
       onPress: () => navigation.navigate("DealerList"),
     },
+    {
+      label: "Farmers\nDirectory",
+      icon: "tractor",
+      onPress: () => navigation.navigate("FarmerList"),
+    },
     /* Hidden per request (hidden, not removed):
     {
       label: "Products",

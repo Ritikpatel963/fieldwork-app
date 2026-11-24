@@ -30,19 +30,23 @@ export async function getVisits(): Promise<{
   return requestJson("/visits", { method: "GET" });
 }
 
-export async function getPartyVisitStatus(partyId: string | number): Promise<{
+export async function getPartyVisitStatus(
+  partyId: string | number,
+  options?: { visitType?: "party" | "farmer" }
+): Promise<{
   success: boolean;
   active_visit: Visit | null;
   has_other_active_visit: boolean;
   recent_visits?: Visit[];
   total_consultations?: number;
 }> {
-  return requestJson(`/visits/party/${partyId}/status`, { method: "GET" });
+  const query = options?.visitType === "farmer" ? "?visit_type=farmer" : "";
+  return requestJson(`/visits/party/${partyId}/status${query}`, { method: "GET" });
 }
 
 export async function getPartyVisitHistory(
   partyId: string | number,
-  params?: { page?: number; per_page?: number; search?: string }
+  params?: { page?: number; per_page?: number; search?: string; visitType?: "party" | "farmer" }
 ): Promise<{
   success: boolean;
   data: Visit[];
@@ -56,6 +60,7 @@ export async function getPartyVisitHistory(
   if (params?.page) queryParams.append("page", String(params.page));
   if (params?.per_page) queryParams.append("per_page", String(params.per_page));
   if (params?.search) queryParams.append("search", params.search);
+  if (params?.visitType === "farmer") queryParams.append("visit_type", "farmer");
 
   const qs = queryParams.toString();
   const url = qs ? `/visits/party/${partyId}/history?${qs}` : `/visits/party/${partyId}/history`;
@@ -63,7 +68,9 @@ export async function getPartyVisitHistory(
 }
 
 export async function checkIn(payload: {
-  party_id: number | string;
+  party_id?: number | string;
+  farmer_id?: number | string;
+  visit_type?: "party" | "farmer";
   lat?: number;
   lng?: number;
   check_in_photo_uri?: string;
@@ -74,7 +81,13 @@ export async function checkIn(payload: {
   const url = `${API_BASE_URL}${API_PREFIX}/visits/check-in`;
 
   const form = new FormData();
-  form.append("party_id", String(payload.party_id));
+  if (payload.farmer_id || payload.visit_type === "farmer") {
+    form.append("visit_type", "farmer");
+    if (payload.farmer_id) form.append("farmer_id", String(payload.farmer_id));
+  } else {
+    form.append("visit_type", "party");
+    if (payload.party_id) form.append("party_id", String(payload.party_id));
+  }
   if (payload.lat !== undefined) form.append("lat", String(payload.lat));
   if (payload.lng !== undefined) form.append("lng", String(payload.lng));
   if (payload.purpose) form.append("purpose", payload.purpose);

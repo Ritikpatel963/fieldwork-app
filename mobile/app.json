@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "AMPL Fieldwork",
+    "name": "KCPL Solution",
     "slug": "ampl-fieldwork-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -10,11 +10,6 @@
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#7367F0"
-    },
-    "extra": {
-      "eas": {
-        "projectId": "3e4f7a64-cc21-45fc-a0c5-a9075728c836"
-      }
     },
     "android": {
       "package": "com.adarsh55.amplfieldworkmobile",
@@ -27,11 +22,12 @@
         "backgroundColor": "#7367F0"
       },
       "permissions": [
-        "ACCESS_FINE_LOCATION",
-        "ACCESS_COARSE_LOCATION",
-        "ACCESS_BACKGROUND_LOCATION",
-        "FOREGROUND_SERVICE",
-        "FOREGROUND_SERVICE_LOCATION"
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "plugins": [
@@ -40,15 +36,21 @@
       [
         "expo-location",
         {
-          "locationAlwaysAndWhenInUsePermission": "Allow AMPL Fieldwork to use your location for tracking field visits.",
-          "locationAlwaysPermission": "Allow AMPL Fieldwork to use your location even when the app is in the background.",
-          "locationWhenInUsePermission": "Allow AMPL Fieldwork to use your location while using the app.",
+          "locationAlwaysAndWhenInUsePermission": "Allow KCPL Solution to use your location for tracking field visits.",
+          "locationAlwaysPermission": "Allow KCPL Solution to use your location even when the app is in the background.",
+          "locationWhenInUsePermission": "Allow KCPL Solution to use your location while using the app.",
           "isAndroidBackgroundLocationEnabled": true,
           "isAndroidForegroundServiceEnabled": true
         }
       ],
       "expo-image-picker",
       "expo-image"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "26d1d5aa-72ee-4ee2-99b7-df8de01a0a63"
+      }
+    },
+    "owner": "adarsh5556"
   }
 }

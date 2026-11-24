@@ -14,6 +14,7 @@ import {
   Alert,
   FlatList,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   RefreshControl,
@@ -55,11 +56,21 @@ export default function VisitScreen() {
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteType>();
   const insets = useSafeAreaInsets();
-  const { partyId, partyName, partyMobile, partyAddress } = route.params;
+  const rawParams = (route.params || {}) as any;
+  const isFarmerVisit = rawParams.visitType === "farmer" || Boolean(rawParams.farmerId);
+  const partyId = rawParams.partyId || 0;
+  const farmerId = rawParams.farmerId;
+  const displayName = isFarmerVisit ? (rawParams.farmerName || rawParams.partyName || "Farmer") : (rawParams.partyName || "Party");
+  const displayMobile = isFarmerVisit ? (rawParams.farmerMobile || rawParams.partyMobile) : rawParams.partyMobile;
+  const displayAddress = isFarmerVisit ? (rawParams.farmerArea || rawParams.farmerVillage || rawParams.partyAddress) : rawParams.partyAddress;
+  const partyName = displayName;
+  const partyMobile = displayMobile;
+  const partyAddress = displayAddress;
   const { showSuccess, showError, showInfo } = useAlert();
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [checkInStatus, setCheckInStatus] = useState<string>("");
   const [savingNotes, setSavingNotes] = useState(false);
   const [notesSaved, setNotesSaved] = useState(false);
   const [activeVisit, setActiveVisit] = useState<Visit | null>(null);
@@ -79,55 +90,61 @@ export default function VisitScreen() {
   const loadStatus = useCallback(() => {
     setLoading(true);
 
-    // 1. Visit Status (critical path for Check-in / Check-out button)
-    getPartyVisitStatus(partyId)
-      .then((statusRes) => {
-        if (statusRes.success) {
-          setActiveVisit(statusRes.active_visit);
-          setHasOtherVisit(statusRes.has_other_active_visit);
-          if (statusRes.active_visit) {
-            setConsultationNotes(
-              statusRes.active_visit.notes ||
-                statusRes.active_visit.remarks ||
-                ""
+    const targetId = isFarmerVisit ? farmerId : partyId;
+    if (targetId) {
+      getPartyVisitStatus(targetId, { visitType: isFarmerVisit ? "farmer" : "party" })
+        .then((statusRes) => {
+          if (statusRes.success) {
+            setActiveVisit(statusRes.active_visit);
+            setHasOtherVisit(statusRes.has_other_active_visit);
+            if (statusRes.active_visit) {
+              setConsultationNotes(
+                statusRes.active_visit.notes ||
+                  statusRes.active_visit.remarks ||
+                  ""
+              );
+            }
+            if (statusRes.recent_visits) {
+              setRecentVisits(statusRes.recent_visits);
+            }
+            if (statusRes.total_consultations !== undefined) {
+              setTotalConsultations(statusRes.total_consultations);
+            } else if (statusRes.recent_visits) {
+              setTotalConsultations(statusRes.recent_visits.length);
+            }
+          }
+        })
+        .catch((err) => {
+          // if day not started it will throw
+          if (err.status === 400 || err.status === 404) {
+            Alert.alert(
+              "Notice",
+              err.message || "You need to start your day first.",
+              [{ text: "OK", onPress: () => navigation.goBack() }],
             );
           }
-          if (statusRes.recent_visits) {
-            setRecentVisits(statusRes.recent_visits);
-          }
-          if (statusRes.total_consultations !== undefined) {
-            setTotalConsultations(statusRes.total_consultations);
-          } else if (statusRes.recent_visits) {
-            setTotalConsultations(statusRes.recent_visits.length);
-          }
-        }
-      })
-      .catch((err) => {
-        // if day not started it will throw
-        if (err.status === 400 || err.status === 404) {
-          Alert.alert(
-            "Notice",
-            err.message || "You need to start your day first.",
-            [{ text: "OK", onPress: () => navigation.goBack() }],
-          );
-        }
-      })
-      .finally(() => setLoading(false));
+        })
+        .finally(() => setLoading(false));
 
-    // 2. Orders preview (top 5 latest only, lightweight pagination)
-    setLoadingOrders(true);
-    getOrders(partyId, { page: 1, per_page: 5 })
-      .then((ordersRes) => {
-        if (ordersRes && ordersRes.data) {
-          setOrders(ordersRes.data);
-          setTotalOrders(ordersRes.total ?? ordersRes.data.length);
-        }
-      })
-      .catch((err) => {
-        console.error("Failed to load orders preview:", err);
-      })
-      .finally(() => setLoadingOrders(false));
-  }, [partyId, navigation]);
+      // 2. Orders preview only for party visits (not farmers)
+      if (!isFarmerVisit && partyId) {
+        setLoadingOrders(true);
+        getOrders(partyId, { page: 1, per_page: 5 })
+          .then((ordersRes) => {
+            if (ordersRes && ordersRes.data) {
+              setOrders(ordersRes.data);
+              setTotalOrders(ordersRes.total ?? ordersRes.data.length);
+            }
+          })
+          .catch((err) => {
+            console.error("Failed to load orders preview:", err);
+          })
+          .finally(() => setLoadingOrders(false));
+      }
+    } else {
+      setLoading(false);
+    }
+  }, [partyId, farmerId, isFarmerVisit, navigation]);
 
   useFocusEffect(
     useCallback(() => {
@@ -159,54 +176,67 @@ export default function VisitScreen() {
   };
 
   /**
-   * Safely fetches location without freezing the UI or crashing on poor GPS.
-   * Uses cached location or Google Fused Provider with a timeout.
+   * Fetches ACCURATE current location (no cached, no fallback).
+   * Always gets fresh GPS with validation for field visit check-in.
    */
   const fetchSafeLocation = async (): Promise<{ lat?: number; lng?: number }> => {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== "granted") {
+        Alert.alert(
+          "Location Permission Required",
+          "Please enable location access to check in to visits."
+        );
         return {};
       }
 
-      // 1. Try fast cached last known position first (instant 0.1s)
-      try {
-        const lastKnown = await Location.getLastKnownPositionAsync({});
-        if (lastKnown?.coords) {
-          const ageMs = Date.now() - (lastKnown.timestamp || 0);
-          if (ageMs < 60000) {
-            return {
-              lat: lastKnown.coords.latitude,
-              lng: lastKnown.coords.longitude,
-            };
-          }
-        }
-      } catch {
-        // Continue to fresh fetch
+      // Show loading indicator to user (they should wait for GPS)
+      console.log("[VisitScreen] Fetching accurate GPS location...");
+
+      // Fetch FRESH position using BestForNavigation (most accurate)
+      // - No maximumAge option in expo-location (always gets fresh GPS)
+      // - timeInterval: 15000 = 15 seconds timeout for GPS lock
+      const fresh = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.BestForNavigation,
+        timeInterval: 15000, // Wait up to 15 seconds for accurate fix
+      });
+
+      // Validate GPS accuracy (reject if > 50 meters)
+      if (fresh.coords.accuracy && fresh.coords.accuracy > 50) {
+        Alert.alert(
+          "GPS Accuracy Too Low",
+          `Current GPS accuracy: ${Math.round(fresh.coords.accuracy)}m. Please ensure you are outdoors with clear sky view and try again.`,
+          [{ text: "OK" }]
+        );
+        return {};
       }
 
-      // 2. Fetch fresh position using High accuracy (Fused GPS + Wi-Fi) with 6s timeout
-      const fresh = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-        timeInterval: 6000,
-      });
+      console.log(
+        `[VisitScreen] GPS acquired: ${fresh.coords.latitude}, ${fresh.coords.longitude} (accuracy: ${fresh.coords.accuracy?.toFixed(1)}m)`
+      );
 
       return {
         lat: fresh.coords.latitude,
         lng: fresh.coords.longitude,
       };
-    } catch (err) {
-      console.warn("[VisitScreen] Fresh location fetch failed, using fallback:", err);
-      // 3. Fallback to any last known location
-      try {
-        const fallback = await Location.getLastKnownPositionAsync({});
-        if (fallback?.coords) {
-          return {
-            lat: fallback.coords.latitude,
-            lng: fallback.coords.longitude,
-          };
-        }
-      } catch {}
+    } catch (err: any) {
+      console.error("[VisitScreen] Location fetch failed:", err);
+      
+      // Give user helpful error message
+      if (err.code === "E_LOCATION_TIMEOUT") {
+        Alert.alert(
+          "GPS Timeout",
+          "Unable to get accurate GPS location. Please:\n• Move to an open area with clear sky view\n• Ensure GPS/Location is enabled\n• Try again in a moment",
+          [{ text: "OK" }]
+        );
+      } else {
+        Alert.alert(
+          "Location Error",
+          "Unable to get your current location. Please ensure GPS is enabled and you have location permissions.",
+          [{ text: "OK" }]
+        );
+      }
+      
       return {};
     }
   };
@@ -220,9 +250,24 @@ export default function VisitScreen() {
       return;
     }
 
+    setSubmitting(true);
+    setCheckInStatus("Acquiring GPS location...");
+
     try {
-      // 1. Fetch GPS location upfront before opening camera
+      // 1. Fetch GPS location upfront before opening camera (MANDATORY)
       const loc = await fetchSafeLocation();
+      
+      // BLOCK check-in if location not obtained
+      if (!loc.lat || !loc.lng) {
+        Alert.alert(
+          "Location Required",
+          "Unable to get GPS location. Please move to open area and try again.",
+          [{ text: "OK" }]
+        );
+        return;
+      }
+
+      setCheckInStatus("Opening camera...");
 
       // 2. Force party meet photo
       const { status: cameraStatus } = await ImagePicker.requestCameraPermissionsAsync();
@@ -241,23 +286,16 @@ export default function VisitScreen() {
         return; // user cancelled camera
       }
 
-      setSubmitting(true);
+      setCheckInStatus("Uploading check-in...");
 
       const checkInPhotoUri = await optimizeImageForUpload(imageResult.assets[0].uri);
 
-      // If location wasn't acquired upfront, try once more
-      let finalLat = loc.lat;
-      let finalLng = loc.lng;
-      if (!finalLat || !finalLng) {
-        const retryLoc = await fetchSafeLocation();
-        finalLat = retryLoc.lat;
-        finalLng = retryLoc.lng;
-      }
-
       const res = await checkIn({ 
-        party_id: partyId,
-        lat: finalLat,
-        lng: finalLng,
+        party_id: isFarmerVisit ? undefined : (partyId || undefined),
+        farmer_id: isFarmerVisit ? farmerId : undefined,
+        visit_type: isFarmerVisit ? "farmer" : "party",
+        lat: loc.lat,
+        lng: loc.lng,
         check_in_photo_uri: checkInPhotoUri,
         notes: consultationNotes.trim() || undefined,
       });
@@ -269,6 +307,7 @@ export default function VisitScreen() {
       showError("Check-in Failed", error.message || "Failed to complete check-in.");
     } finally {
       setSubmitting(false);
+      setCheckInStatus("");
     }
   };
 
@@ -367,14 +406,27 @@ export default function VisitScreen() {
         onScrollBeginDrag={() => setShowTxMenu(false)}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Party Info Card with Check In / Check Out Button */}
+        {/* Party / Farmer Info Card with Check In / Check Out Button */}
         <View style={styles.userCard}>
           <View style={styles.userInfo}>
-            <Text style={styles.partyName}>{partyName}</Text>
-            {partyMobile && (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 5 }}>
+              {isFarmerVisit ? (
+                <View style={styles.destBadgeFarmer}>
+                  <MaterialCommunityIcons name="tractor" size={13} color="#059669" />
+                  <Text style={styles.destBadgeFarmerText}>FARMER VISIT</Text>
+                </View>
+              ) : (
+                <View style={styles.destBadgeShop}>
+                  <MaterialCommunityIcons name="storefront-outline" size={13} color="#7367F0" />
+                  <Text style={styles.destBadgeShopText}>SHOP / DEALER VISIT</Text>
+                </View>
+              )}
+            </View>
+            <Text style={styles.partyName}>{displayName}</Text>
+            {displayMobile && (
               <View style={styles.row}>
                 <MaterialCommunityIcons name="phone" size={16} color="#666" />
-                <Text style={styles.partyDetail}>{partyMobile}</Text>
+                <Text style={styles.partyDetail}>{displayMobile}</Text>
               </View>
             )}
             <View style={styles.row}>
@@ -384,7 +436,7 @@ export default function VisitScreen() {
                 color="#666"
               />
               <Text style={styles.partyDetail}>
-                {partyAddress || "No address provided"}
+                {displayAddress || "No address provided"}
               </Text>
             </View>
 
@@ -403,6 +455,14 @@ export default function VisitScreen() {
                   minute: "2-digit",
                 })}
               </Text>
+            )}
+            {submitting && !isCheckedIn && !!checkInStatus && (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6, backgroundColor: "#ECFDF5", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, alignSelf: "flex-start" }}>
+                <ActivityIndicator size="small" color="#10B981" />
+                <Text style={{ fontSize: 11, fontWeight: "700", color: "#065F46" }}>
+                  {checkInStatus}
+                </Text>
+              </View>
             )}
           </View>
 
@@ -472,7 +532,7 @@ export default function VisitScreen() {
             </View>
 
             <Text style={styles.consultationHint}>
-              Record discussion details or what you consulted with the party (especially if no order was placed):
+              Record discussion details or what you consulted with the {isFarmerVisit ? "farmer" : "party"} (especially if no order was placed):
             </Text>
 
             {/* Quick chips */}
@@ -495,7 +555,11 @@ export default function VisitScreen() {
 
             <TextInput
               style={styles.messageBox}
-              placeholder="What did you consult with the party? (e.g. Discussed catalog, pending balance follow-up, stock verification...)"
+              placeholder={
+                isFarmerVisit
+                  ? "What did you consult with the farmer? (e.g. Crop stage, pest issue, fertilizer recommendation...)"
+                  : "What did you consult with the party? (e.g. Discussed catalog, pending balance follow-up, stock verification...)"
+              }
               placeholderTextColor="#9CA3AF"
               multiline
               numberOfLines={4}
@@ -847,8 +911,9 @@ export default function VisitScreen() {
 
       <AllConsultationsModal
         visible={showConsultationsModal}
-        partyId={partyId}
+        partyId={isFarmerVisit ? (farmerId || 0) : partyId}
         partyName={partyName}
+        isFarmerVisit={isFarmerVisit}
         onClose={() => setShowConsultationsModal(false)}
       />
     </View>
@@ -904,6 +969,43 @@ const styles = StyleSheet.create({
     borderLeftColor: "#7367F0",
   },
   userInfo: { flex: 1 },
+
+  destBadgeFarmer: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 6,
+    backgroundColor: "#ECFDF5",
+    borderWidth: 0.5,
+    borderColor: "#A7F3D0",
+    alignSelf: "flex-start",
+  },
+  destBadgeFarmerText: {
+    fontSize: 9.5,
+    fontWeight: "800",
+    color: "#059669",
+    letterSpacing: 0.3,
+  },
+  destBadgeShop: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 6,
+    backgroundColor: "#EEF2FF",
+    borderWidth: 0.5,
+    borderColor: "#C7D2FE",
+    alignSelf: "flex-start",
+  },
+  destBadgeShopText: {
+    fontSize: 9.5,
+    fontWeight: "800",
+    color: "#7367F0",
+    letterSpacing: 0.3,
+  },
 
   partyName: {
     fontSize: 15,
@@ -1577,11 +1679,13 @@ function AllConsultationsModal({
   visible,
   partyId,
   partyName,
+  isFarmerVisit,
   onClose,
 }: {
   visible: boolean;
   partyId: number | string;
   partyName: string;
+  isFarmerVisit?: boolean;
   onClose: () => void;
 }) {
   const [visits, setVisits] = useState<Visit[]>([]);
@@ -1604,6 +1708,7 @@ function AllConsultationsModal({
           page: pageToLoad,
           per_page: 15,
           search: searchQuery.trim(),
+          visitType: isFarmerVisit ? "farmer" : "party",
         });
         if (curReqId !== reqIdRef.current) return;
 
@@ -1626,7 +1731,7 @@ function AllConsultationsModal({
         }
       }
     },
-    [partyId]
+    [partyId, isFarmerVisit]
   );
 
   useEffect(() => {

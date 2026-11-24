@@ -105,6 +105,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/parties',  [PartyController::class, 'index'])->name('api.parties.index');
     Route::post('/parties', [PartyController::class, 'store'])->name('api.parties.store');
 
+    // Farmers (field worker: view assigned + register new)
+    Route::get('/farmers',       [\App\Http\Controllers\Api\FarmerController::class, 'index'])->name('api.farmers.index');
+    Route::post('/farmers',      [\App\Http\Controllers\Api\FarmerController::class, 'store'])->name('api.farmers.store');
+    Route::get('/farmers/{id}',  [\App\Http\Controllers\Api\FarmerController::class, 'show'])->name('api.farmers.show');
+
     // ─── Holidays (read for all authenticated users) ────────────────────────
     Route::get('/holidays', [\App\Http\Controllers\Api\HolidayController::class, 'index'])
         ->name('api.holidays.index');
