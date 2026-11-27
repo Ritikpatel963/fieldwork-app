@@ -129,15 +129,19 @@ class ActivityNotificationService
     }
 
     /**
-     * Notify Admins & Manager when a user checks in at a party.
+     * Notify Admins & Manager when a user checks in at a party or farmer.
      */
     public static function notifyVisitCheckIn(Visit $visit): void
     {
         try {
-            $visit->loadMissing(['user', 'party']);
+            $visit->loadMissing(['user', 'party', 'farmer']);
             $user = $visit->user;
             $userName = $user?->name ?? 'Field Worker';
-            $partyName = $visit->party?->name ?? 'Party';
+
+            $isFarmer = $visit->isFarmerVisit();
+            $targetType = $isFarmer ? 'Farmer' : 'Party';
+            $targetName = $isFarmer ? ($visit->farmer?->name ?? 'Farmer') : ($visit->party?->name ?? 'Party');
+
             $purpose = $visit->purpose ? " — {$visit->purpose}" : '';
             $hasPhoto = !empty($visit->check_in_photo) ? ' (Photo attached)' : '';
 
@@ -146,8 +150,8 @@ class ActivityNotificationService
                 : route('admin.visits.index');
 
             $payload = [
-                'title'        => 'Party Check-In',
-                'message'      => "{$userName} checked in at {$partyName}{$purpose}{$hasPhoto}",
+                'title'        => "{$targetType} Check-In",
+                'message'      => "{$userName} checked in at {$targetName}{$purpose}{$hasPhoto}",
                 'category'     => 'visit',
                 'icon'         => 'map-pin',
                 'url'          => $url,
@@ -156,6 +160,8 @@ class ActivityNotificationService
                 'day_start_id' => $visit->day_start_id,
                 'visit_id'     => $visit->id,
                 'party_id'     => $visit->party_id,
+                'farmer_id'    => $visit->farmer_id,
+                'visit_type'   => $visit->visit_type ?? ($isFarmer ? 'farmer' : 'party'),
                 'created_at'   => now()->toISOString(),
             ];
 
@@ -166,15 +172,19 @@ class ActivityNotificationService
     }
 
     /**
-     * Notify Admins & Manager when a user checks out from a party.
+     * Notify Admins & Manager when a user checks out from a party or farmer.
      */
     public static function notifyVisitCheckOut(Visit $visit): void
     {
         try {
-            $visit->loadMissing(['user', 'party']);
+            $visit->loadMissing(['user', 'party', 'farmer']);
             $user = $visit->user;
             $userName = $user?->name ?? 'Field Worker';
-            $partyName = $visit->party?->name ?? 'Party';
+
+            $isFarmer = $visit->isFarmerVisit();
+            $targetType = $isFarmer ? 'Farmer' : 'Party';
+            $targetName = $isFarmer ? ($visit->farmer?->name ?? 'Farmer') : ($visit->party?->name ?? 'Party');
+
             $notesPreview = !empty($visit->notes) ? ' | Notes: ' . substr($visit->notes, 0, 50) : '';
 
             $url = $visit->day_start_id 
@@ -182,8 +192,8 @@ class ActivityNotificationService
                 : route('admin.visits.index');
 
             $payload = [
-                'title'        => 'Party Check-Out',
-                'message'      => "{$userName} completed visit at {$partyName}{$notesPreview}",
+                'title'        => "{$targetType} Check-Out",
+                'message'      => "{$userName} completed visit at {$targetName}{$notesPreview}",
                 'category'     => 'visit',
                 'icon'         => 'check-circle-2',
                 'url'          => $url,
@@ -192,6 +202,8 @@ class ActivityNotificationService
                 'day_start_id' => $visit->day_start_id,
                 'visit_id'     => $visit->id,
                 'party_id'     => $visit->party_id,
+                'farmer_id'    => $visit->farmer_id,
+                'visit_type'   => $visit->visit_type ?? ($isFarmer ? 'farmer' : 'party'),
                 'created_at'   => now()->toISOString(),
             ];
 
@@ -208,10 +220,14 @@ class ActivityNotificationService
     public static function notifyVisitNotesUpdated(Visit $visit, ?string $oldNotes = null, ?User $editor = null): void
     {
         try {
-            $visit->loadMissing(['user', 'party']);
+            $visit->loadMissing(['user', 'party', 'farmer']);
             $user = $visit->user;
             $userName = $user?->name ?? 'Field Worker';
-            $partyName = $visit->party?->name ?? 'Party';
+
+            $isFarmer = $visit->isFarmerVisit();
+            $targetType = $isFarmer ? 'Farmer' : 'Party';
+            $targetName = $isFarmer ? ($visit->farmer?->name ?? 'Farmer') : ($visit->party?->name ?? 'Party');
+
             $notesPreview = !empty($visit->notes) ? ' | Notes: ' . substr($visit->notes, 0, 50) : '';
 
             $url = $visit->day_start_id 
@@ -219,8 +235,8 @@ class ActivityNotificationService
                 : route('admin.visits.index');
 
             $payload = [
-                'title'        => 'Party Visit Notes Updated',
-                'message'      => "{$userName} updated notes for {$partyName}{$notesPreview}",
+                'title'        => "{$targetType} Visit Notes Updated",
+                'message'      => "{$userName} updated notes for {$targetName}{$notesPreview}",
                 'category'     => 'visit',
                 'icon'         => 'check-circle-2',
                 'url'          => $url,
@@ -229,6 +245,8 @@ class ActivityNotificationService
                 'day_start_id' => $visit->day_start_id,
                 'visit_id'     => $visit->id,
                 'party_id'     => $visit->party_id,
+                'farmer_id'    => $visit->farmer_id,
+                'visit_type'   => $visit->visit_type ?? ($isFarmer ? 'farmer' : 'party'),
                 'is_updated'   => true,
                 'created_at'   => now()->toISOString(),
             ];

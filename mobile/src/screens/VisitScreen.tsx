@@ -146,11 +146,8 @@ export default function VisitScreen() {
     }
   }, [partyId, farmerId, isFarmerVisit, navigation]);
 
-  useFocusEffect(
-    useCallback(() => {
-      loadStatus();
-    }, [loadStatus]),
-  );
+  // Fetch fresh visit status on every screen focus (solves stale check-out button issue)
+  useFocusEffect(loadStatus);
 
   const handleSelectQuickTag = (tag: string) => {
     setConsultationNotes((prev) => {
