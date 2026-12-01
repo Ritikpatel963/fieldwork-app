@@ -110,6 +110,7 @@ export interface ExpenseStatementRow {
   food: number;
   hotel: number;
   travel: number;
+  stationery?: number;
   misc: number;
   other: number;
   system_travel: number;

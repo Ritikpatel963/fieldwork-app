@@ -54,7 +54,7 @@ export async function submitDayStart(payload: {
   tour_purpose_id: number;
   tour_type_id: number;
   vehicle_type_id: number;
-  vehicle_no: string;
+  vehicle_no?: string;
   opening_km?: string;
   opening_km_image_uri?: string | null; // local file URI from camera
   district_id?: number;

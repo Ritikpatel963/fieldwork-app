@@ -110,11 +110,19 @@ class DayController extends Controller
                 ], 409);
             }
 
+            $requiresVehicleNo = true;
+            if ($request->filled('vehicle_type_id')) {
+                $selectedVehicleType = VehicleType::find($request->vehicle_type_id);
+                if ($selectedVehicleType) {
+                    $requiresVehicleNo = (bool) $selectedVehicleType->requires_vehicle_no;
+                }
+            }
+
             $validator = Validator::make($request->all(), [
                 'tour_purpose_id' => 'required|exists:tour_purposes,id',
                 'tour_type_id' => 'required|exists:tour_types,id',
                 'vehicle_type_id' => 'required|exists:vehicle_types,id',
-                'vehicle_no' => 'required|string|max:50',
+                'vehicle_no' => [$requiresVehicleNo ? 'required' : 'nullable', 'string', 'max:50'],
                 'opening_km' => 'nullable|numeric|min:0',
                 'opening_km_photo' => 'nullable|image|max:20480', // max 20MB
                 'district_id' => 'nullable|exists:districts,id',
@@ -196,7 +204,7 @@ class DayController extends Controller
                 'tour_purpose_id' => $request->tour_purpose_id,
                 'tour_type_id' => $request->tour_type_id,
                 'vehicle_type_id' => $request->vehicle_type_id,
-                'vehicle_no' => $request->vehicle_no,
+                'vehicle_no' => $request->filled('vehicle_no') ? trim($request->vehicle_no) : null,
                 'opening_km' => $request->opening_km,
                 'opening_km_photo' => $imagePath,
                 'party_id' => $partyId,

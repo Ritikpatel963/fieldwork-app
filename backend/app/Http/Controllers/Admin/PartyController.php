@@ -18,6 +18,7 @@ use App\Services\DataScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Yajra\DataTables\Facades\DataTables;
 
@@ -852,10 +853,18 @@ class PartyController extends Controller
         return view('admin.parties.assignment-history', compact('party', 'history'));
     }
 
-    // ─── BULK IMPORT ───────────────────────────────────────────────────────────
+    // ─── BULK IMPORT (Original CSV - PRESERVED) ────────────────────────────────
 
     public function downloadTemplate()
     {
+        // ✨ ENHANCED: Support both CSV and Excel download
+        $format = request()->get('format', 'csv'); // Default to CSV for backward compatibility
+        
+        if ($format === 'excel' || $format === 'xlsx') {
+            return $this->downloadExcelTemplate();
+        }
+        
+        // Original CSV template (preserved for backward compatibility)
         $headers = [
             'Content-Type'        => 'text/csv',
             'Content-Disposition' => 'attachment; filename="parties_import_template.csv"',
@@ -880,21 +889,114 @@ class PartyController extends Controller
         return response()->stream($callback, 200, $headers);
     }
 
+    /**
+     * ✨ NEW: Download Excel template with better formatting.
+     */
+    protected function downloadExcelTemplate()
+    {
+        try {
+            return \Maatwebsite\Excel\Facades\Excel::download(
+                new \App\Exports\PartiesTemplateExport(),
+                'parties_import_template.xlsx'
+            );
+        } catch (\Exception $e) {
+            // Fallback to CSV if Excel generation fails
+            return redirect()->route('admin.parties.download-template', ['format' => 'csv'])
+                ->with('warning', 'Excel template generation failed. Downloaded CSV instead.');
+        }
+    }
+
     public function bulkImportForm()
     {
         $employees = DataScope::assignableUsers()->with('roles')->orderBy('name')->get();
         return view('admin.parties.bulk-import', compact('employees'));
     }
 
+    /**
+     * Preview bulk import - shows column mapping and first 10 rows
+     */
+    public function bulkImportPreview(Request $request)
+    {
+        $request->validate([
+            'csv_file' => ['required', 'file', 'mimes:csv,txt,xlsx,xls', 'max:10240'],
+        ]);
+
+        $file = $request->file('csv_file');
+        $extension = strtolower($file->getClientOriginalExtension());
+
+        // Read file
+        $allRows = [];
+        if (in_array($extension, ['xlsx', 'xls'])) {
+            try {
+                $allRows = \Maatwebsite\Excel\Facades\Excel::toArray(new \Maatwebsite\Excel\Concerns\ToArray(), $file)[0] ?? [];
+            } catch (\Exception $e) {
+                return back()->withErrors(['csv_file' => 'Failed to read Excel file: ' . $e->getMessage()]);
+            }
+        } else {
+            $handle = fopen($file->getRealPath(), 'r');
+            if (!$handle) {
+                return back()->withErrors(['csv_file' => 'Failed to open CSV file.']);
+            }
+            while (($row = fgetcsv($handle)) !== false) {
+                $allRows[] = $row;
+            }
+            fclose($handle);
+        }
+
+        if (empty($allRows)) {
+            return back()->withErrors(['csv_file' => 'The uploaded file appears to be empty.']);
+        }
+
+        // Extract header
+        $rawHeader = $allRows[0];
+        $header = array_map(
+            fn($h) => strtolower(trim(str_replace(["\xEF\xBB\xBF", "\r", "\n", ' ', '_', '-'], '', $h))),
+            $rawHeader
+        );
+
+        // Detect column mapping
+        $columnMapping = $this->detectColumnMapping($header);
+
+        // Load JSON and validate districts
+        $jsonData = $this->loadJsonData();
+        $validation = $this->validateDistricts($allRows, $columnMapping, $jsonData);
+
+        // Store file temporarily and return preview
+        $tempPath = $file->store('temp-imports');
+        
+        // Get first 10 data rows for preview
+        $previewRows = array_slice($allRows, 1, 10);
+
+        $employees = \App\Models\User::where('is_active', true)->orderBy('name')->get(['id', 'name', 'email']);
+
+        return view('admin.parties.bulk-import-preview', [
+            'rawHeader' => $rawHeader,
+            'columnMapping' => $columnMapping,
+            'previewRows' => $previewRows,
+            'totalRows' => count($allRows) - 1,
+            'tempPath' => $tempPath,
+            'employees' => $employees,
+            'validation' => $validation,  // Add validation results
+        ]);
+    }
+
     public function bulkImport(Request $request)
     {
         $request->validate([
-            'csv_file'           => ['required', 'file', 'mimes:csv,txt', 'max:2048'],
+            'temp_file_path'     => ['required', 'string'],
             'assign_employee_id' => ['nullable', 'integer', 'exists:users,id'],
             'duplicate_handling' => ['required', 'in:skip,update'],
         ]);
 
-        $file              = $request->file('csv_file');
+        // Get file from temp storage
+        $tempPath = $request->input('temp_file_path');
+        if (!Storage::exists($tempPath)) {
+            return back()->withErrors(['error' => 'Temporary file not found. Please upload again.']);
+        }
+
+        $file = Storage::path($tempPath);
+        $extension = pathinfo($tempPath, PATHINFO_EXTENSION);
+        
         $globalEmployeeId  = $request->input('assign_employee_id');
         $duplicateHandling = $request->input('duplicate_handling', 'skip');
 
@@ -917,20 +1019,69 @@ class PartyController extends Controller
             }
         }
 
-        $handle = fopen($file->getRealPath(), 'r');
-        $rawHeader = fgetcsv($handle);
-        if (!$rawHeader) {
+        // ═══════════════════════════════════════════════════════════════════════════
+        // ✨ ENHANCED: Support both CSV and Excel with flexible column mapping
+        // ═══════════════════════════════════════════════════════════════════════════
+        $allRows = [];
+        
+        if (in_array($extension, ['xlsx', 'xls'])) {
+            // Excel file - use Laravel Excel package
+            try {
+                $allRows = \Maatwebsite\Excel\Facades\Excel::toArray(new \Maatwebsite\Excel\Concerns\ToArray(), $file)[0] ?? [];
+            } catch (\Exception $e) {
+                Storage::delete($tempPath);
+                return back()->withErrors(['csv_file' => 'Failed to read Excel file: ' . $e->getMessage()]);
+            }
+        } else {
+            // CSV file - use original logic
+            $handle = fopen($file, 'r');
+            if (!$handle) {
+                Storage::delete($tempPath);
+                return back()->withErrors(['csv_file' => 'Failed to open CSV file.']);
+            }
+            while (($row = fgetcsv($handle)) !== false) {
+                $allRows[] = $row;
+            }
             fclose($handle);
-            return back()->withErrors(['csv_file' => 'The CSV file appears to be empty.']);
         }
+
+        if (empty($allRows)) {
+            return back()->withErrors(['csv_file' => 'The uploaded file appears to be empty.']);
+        }
+
+        // Extract and normalize header row
+        $rawHeader = $allRows[0];
         $header = array_map(
-            fn($h) => strtolower(trim(str_replace(["\xEF\xBB\xBF", "\r", "\n"], '', $h))),
+            fn($h) => strtolower(trim(str_replace(["\xEF\xBB\xBF", "\r", "\n", ' ', '_', '-'], '', $h))),
             $rawHeader
         );
 
-        if (!in_array('name', $header)) {
-            fclose($handle);
-            return back()->withErrors(['csv_file' => 'CSV must contain a "name" header column.']);
+        // ✨ SMART COLUMN MAPPING: Detect column names flexibly (not by position)
+        $columnMapping = $this->detectColumnMapping($header);
+        
+        // Validate required fields exist
+        if (!isset($columnMapping['name'])) {
+            return back()->withErrors(['csv_file' => 'CSV/Excel must contain a "Name" column (or similar: Party Name, Dealer Name, Customer Name).']);
+        }
+
+        // ✨ AUTO-FIX DISTRICT SPELLINGS: Apply corrections if user clicked "Auto-fix All"
+        if ($request->input('apply_corrections')) {
+            $jsonData = $this->loadJsonData();
+            $validation = $this->validateDistricts($allRows, $columnMapping, $jsonData);
+            
+            // Apply corrections to invalid rows
+            if (isset($columnMapping['district'])) {
+                $districtColumnIndex = $columnMapping['district'];
+                
+                foreach ($validation['invalidRows'] as $issue) {
+                    $rowIndex = $issue['row_number'] - 1; // Convert to 0-based index
+                    
+                    // Replace wrong district with suggested one
+                    if (isset($allRows[$rowIndex]) && $issue['suggested_district']) {
+                        $allRows[$rowIndex][$districtColumnIndex] = $issue['suggested_district'];
+                    }
+                }
+            }
         }
 
         $created = 0; $updated = 0; $skipped = 0;
@@ -938,11 +1089,14 @@ class PartyController extends Controller
 
         DB::beginTransaction();
         try {
-            while (($row = fgetcsv($handle)) !== false) {
+            // Skip header row and process data rows
+            foreach (array_slice($allRows, 1) as $row) {
                 $rowNum++;
+                
+                // Map row data to standardized field names using detected column mapping
                 $data = [];
-                foreach ($header as $i => $col) {
-                    $data[$col] = isset($row[$i]) ? trim($row[$i]) : '';
+                foreach ($columnMapping as $standardField => $excelColumnIndex) {
+                    $data[$standardField] = isset($row[$excelColumnIndex]) ? trim($row[$excelColumnIndex]) : '';
                 }
 
                 $name = $data['name'] ?? '';
@@ -1086,13 +1240,67 @@ class PartyController extends Controller
             DB::commit();
         } catch (\Exception $e) {
             DB::rollBack();
-            fclose($handle);
+            Storage::delete($tempPath);
             return back()->withErrors(['csv_file' => 'Import failed: ' . $e->getMessage()]);
         }
-        fclose($handle);
+        
+        // Clean up temp file
+        Storage::delete($tempPath);
+        
         return redirect()->route('admin.parties.bulk-import')
             ->with('import_result', ['created' => $created, 'updated' => $updated, 'skipped' => $skipped, 'errors' => $rowErrors])
             ->with('status', "Import complete — {$created} created, {$updated} updated, {$skipped} skipped.");
+    }
+
+    /**
+     * ✨ SMART COLUMN DETECTION: Maps flexible Excel/CSV column names to database fields.
+     * Supports aliases and variations (e.g., "Mobile", "Phone", "Contact Number" all map to "mobile").
+     */
+    protected function detectColumnMapping(array $normalizedHeaders): array
+    {
+        // Define field aliases (case-insensitive, space/underscore-insensitive)
+        $fieldAliases = [
+            'party_code' => ['partycode', 'code', 'partyid', 'dealercode', 'customercode', 'pty'],
+            'name' => ['name', 'partyname', 'dealername', 'customername', 'party', 'dealer', 'customer'],
+            'owner_name' => ['ownername', 'owner', 'proprietor', 'contactperson'],
+            'mobile' => ['mobile', 'phone', 'contact', 'mobilenumber', 'phonenumber', 'contactnumber', 'cellphone'],
+            'email' => ['email', 'emailaddress', 'e-mail', 'mail'],
+            'address' => ['address', 'fulladdress', 'location', 'addr'],
+            'district' => ['district', 'districtname', 'dist'],
+            'area' => ['area', 'areaname', 'beat', 'territory'],
+            'city' => ['city', 'town', 'cityname'],
+            'state' => ['state', 'province', 'statename'],
+            'pincode' => ['pincode', 'pin', 'postalcode', 'zip', 'zipcode'],
+            'party_type' => ['partytype', 'type', 'customertype', 'dealertype'],
+            'category' => ['category', 'grade', 'class', 'cat'],
+            'credit_limit' => ['creditlimit', 'credit', 'limit', 'creditamt'],
+            'credit_days' => ['creditdays', 'days', 'paymentterms', 'terms'],
+            'opening_balance' => ['openingbalance', 'balance', 'openbal', 'opening'],
+            'is_active' => ['isactive', 'active', 'status', 'enabled'],
+            'land_area' => ['landarea', 'area', 'size', 'sqft'],
+            'latitude' => ['latitude', 'lat'],
+            'longitude' => ['longitude', 'long', 'lng', 'lon'],
+            'employee_email' => ['employeeemail', 'assignedto', 'salesperson', 'repemail', 'employeemail', 'empemail', 'emplemail'],
+        ];
+
+        $mapping = [];
+
+        foreach ($normalizedHeaders as $index => $normalizedHeader) {
+            foreach ($fieldAliases as $standardField => $aliases) {
+                foreach ($aliases as $alias) {
+                    // Exact match or contains match
+                    if ($normalizedHeader === $alias || str_contains($normalizedHeader, $alias) || str_contains($alias, $normalizedHeader)) {
+                        // Store the column INDEX (not name) for quick row access
+                        if (!isset($mapping[$standardField])) {
+                            $mapping[$standardField] = $index;
+                            break 2;
+                        }
+                    }
+                }
+            }
+        }
+
+        return $mapping;
     }
 
     /**
@@ -1222,6 +1430,87 @@ class PartyController extends Controller
         }
 
         return back()->with('success', "GPS coordinates for {$party->name} have been reset successfully.");
+    }
+
+    /**
+     * Load JSON data with India states and districts
+     */
+    protected function loadJsonData()
+    {
+        $jsonPath = resource_path('data/india_states_districts.json');
+        if (file_exists($jsonPath)) {
+            return json_decode(file_get_contents($jsonPath), true);
+        }
+        return [];
+    }
+
+    /**
+     * Validate districts against JSON and suggest corrections using fuzzy matching
+     */
+    protected function validateDistricts($allRows, $columnMapping, $jsonData)
+    {
+        $validRows = [];
+        $invalidRows = [];
+        
+        // Build list of all valid districts from JSON
+        $validDistricts = [];
+        $districtToState = [];
+        foreach ($jsonData as $stateData) {
+            foreach ($stateData['districts'] as $district) {
+                $validDistricts[] = $district;
+                $districtToState[strtolower($district)] = $stateData['state'];
+            }
+        }
+        
+        // Skip header row
+        $dataRows = array_slice($allRows, 1);
+        
+        foreach ($dataRows as $index => $row) {
+            $districtIndex = $columnMapping['district'] ?? null;
+            
+            if ($districtIndex === null) {
+                $validRows[] = ['row' => $row, 'row_number' => $index + 2];
+                continue;
+            }
+            
+            $district = trim($row[$districtIndex] ?? '');
+            
+            if (empty($district)) {
+                $validRows[] = ['row' => $row, 'row_number' => $index + 2];
+                continue;
+            }
+            
+            // Check exact match
+            if (\App\Helpers\FuzzyMatcher::exactMatch($district, $validDistricts)) {
+                $validRows[] = [
+                    'row' => $row,
+                    'row_number' => $index + 2,
+                    'district' => $district,
+                    'state' => $districtToState[strtolower($district)] ?? null
+                ];
+            } else {
+                // Find closest match using fuzzy matching
+                $match = \App\Helpers\FuzzyMatcher::findClosest($district, $validDistricts, 0.6);
+                
+                $invalidRows[] = [
+                    'row' => $row,
+                    'row_number' => $index + 2,
+                    'original_district' => $district,
+                    'suggested_district' => $match['match'],
+                    'suggested_state' => $match['match'] ? ($districtToState[strtolower($match['match'])] ?? null) : null,
+                    'confidence' => $match['confidence']
+                ];
+            }
+        }
+        
+        return [
+            'validRows' => $validRows,
+            'invalidRows' => $invalidRows,
+            'validCount' => count($validRows),
+            'invalidCount' => count($invalidRows),
+            'allDistricts' => $validDistricts,
+            'districtToState' => $districtToState
+        ];
     }
 }
 

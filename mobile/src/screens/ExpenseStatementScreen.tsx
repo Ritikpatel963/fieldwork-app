@@ -93,6 +93,10 @@ export default function ExpenseStatementScreen() {
                 <Text style={styles.summaryVal}>{formatMoney(data.totals.travel)}</Text>
               </View>
               <View style={styles.summaryItem}>
+                <Text style={styles.summaryLabel}>Stationery</Text>
+                <Text style={styles.summaryVal}>{formatMoney(data.totals.stationery ?? 0)}</Text>
+              </View>
+              <View style={styles.summaryItem}>
                 <Text style={styles.summaryLabel}>Misc</Text>
                 <Text style={styles.summaryVal}>{formatMoney(data.totals.misc)}</Text>
               </View>
@@ -114,7 +118,9 @@ export default function ExpenseStatementScreen() {
                   <Text style={[styles.cell, styles.headerCell, styles.amountCell]}>FOOD</Text>
                   <Text style={[styles.cell, styles.headerCell, styles.amountCell]}>HOTEL</Text>
                   <Text style={[styles.cell, styles.headerCell, styles.amountCell]}>TRAVEL</Text>
+                  <Text style={[styles.cell, styles.headerCell, styles.amountCell]}>STATIONERY</Text>
                   <Text style={[styles.cell, styles.headerCell, styles.amountCell]}>MISC</Text>
+                  <Text style={[styles.cell, styles.headerCell, styles.amountCell]}>OTHER</Text>
                   <Text style={[styles.cell, styles.headerCell, styles.amountCell, { color: '#7367F0' }]}>AUTO TRAVEL</Text>
                   <Text style={[styles.cell, styles.headerCell, styles.amountCell, { color: '#111827' }]}>DAY TOTAL</Text>
                 </View>
@@ -126,7 +132,9 @@ export default function ExpenseStatementScreen() {
                       <Text style={[styles.cell, styles.amountCell]}>{formatMoney(row.food)}</Text>
                       <Text style={[styles.cell, styles.amountCell]}>{formatMoney(row.hotel)}</Text>
                       <Text style={[styles.cell, styles.amountCell]}>{formatMoney(row.travel)}</Text>
-                      <Text style={[styles.cell, styles.amountCell]}>{formatMoney(Number(row.misc) + Number(row.other))}</Text>
+                      <Text style={[styles.cell, styles.amountCell]}>{formatMoney(row.stationery ?? 0)}</Text>
+                      <Text style={[styles.cell, styles.amountCell]}>{formatMoney(row.misc)}</Text>
+                      <Text style={[styles.cell, styles.amountCell]}>{formatMoney(row.other)}</Text>
                       <Text style={[styles.cell, styles.amountCell, styles.autoTravelText]}>{formatMoney(row.system_travel)}</Text>
                       <Text style={[styles.cell, styles.amountCell, styles.dayTotalText]}>{formatMoney(row.day_total)}</Text>
                     </View>

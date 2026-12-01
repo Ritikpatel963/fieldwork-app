@@ -36,6 +36,13 @@
                         </x-button>
                     @endcan
                     @can('farmers.create')
+                        <x-button href="{{ route('admin.farmers.bulk-import') }}" variant="secondary"
+                            class="border-brand-200 text-brand-700 hover:bg-brand-50">
+                            <x-lucide-upload class="w-4 h-4" />
+                            Bulk Import
+                        </x-button>
+                    @endcan
+                    @can('farmers.create')
                         <x-button href="{{ route('admin.farmers.create') }}" variant="primary">
                             <x-lucide-plus class="w-4 h-4" />
                             Add Farmer

@@ -244,34 +244,43 @@ class ExpenseReportController extends Controller
         });
 
         $statementData = $groupedByDate->map(function($dayExpenses, $dateString) {
-            $foodTotal = $dayExpenses->filter(fn($e) => optional($e->category)->name === 'Food' && !$e->is_system_generated)->sum('amount');
-            $hotelTotal = $dayExpenses->filter(fn($e) => optional($e->category)->name === 'Hotel' && !$e->is_system_generated)->sum('amount');
-            $travelTotal = $dayExpenses->filter(fn($e) => optional($e->category)->name === 'Travel' && !$e->is_system_generated)->sum('amount');
-            $miscTotal = $dayExpenses->filter(fn($e) => optional($e->category)->name === 'Misc' && !$e->is_system_generated)->sum('amount');
+            $foodTotal = $dayExpenses->filter(fn($e) => !$e->is_system_generated && strcasecmp(optional($e->category)->name ?? '', 'Food') === 0)->sum('amount');
+            $hotelTotal = $dayExpenses->filter(fn($e) => !$e->is_system_generated && strcasecmp(optional($e->category)->name ?? '', 'Hotel') === 0)->sum('amount');
+            $travelTotal = $dayExpenses->filter(fn($e) => !$e->is_system_generated && strcasecmp(optional($e->category)->name ?? '', 'Travel') === 0)->sum('amount');
+            $stationeryTotal = $dayExpenses->filter(fn($e) => !$e->is_system_generated && stripos(optional($e->category)->name ?? '', 'Stationery') !== false)->sum('amount');
+            $miscTotal = $dayExpenses->filter(fn($e) => !$e->is_system_generated && stripos(optional($e->category)->name ?? '', 'Misc') !== false)->sum('amount');
             
-            $otherManualTotal = $dayExpenses->filter(fn($e) => !$e->is_system_generated && !in_array(optional($e->category)->name, ['Food', 'Hotel', 'Travel', 'Misc']))->sum('amount');
+            $otherManualTotal = $dayExpenses->filter(function ($e) {
+                if ($e->is_system_generated) return false;
+                $catName = strtolower(trim(optional($e->category)->name ?? ''));
+                return !in_array($catName, ['food', 'hotel', 'travel']) 
+                    && strpos($catName, 'misc') === false 
+                    && strpos($catName, 'stationery') === false;
+            })->sum('amount');
             $systemTravelTotal = $dayExpenses->filter(fn($e) => $e->is_system_generated)->sum('amount');
 
             return [
                 'date_formatted' => Carbon::parse($dateString)->format('d M Y'),
-                'food' => $foodTotal,
-                'hotel' => $hotelTotal,
-                'travel' => $travelTotal,
-                'misc' => $miscTotal,
-                'other' => $otherManualTotal,
-                'system_travel' => $systemTravelTotal,
-                'day_total' => $foodTotal + $hotelTotal + $travelTotal + $miscTotal + $otherManualTotal + $systemTravelTotal,
+                'food' => (float) $foodTotal,
+                'hotel' => (float) $hotelTotal,
+                'travel' => (float) $travelTotal,
+                'stationery' => (float) $stationeryTotal,
+                'misc' => (float) $miscTotal,
+                'other' => (float) $otherManualTotal,
+                'system_travel' => (float) $systemTravelTotal,
+                'day_total' => (float) ($foodTotal + $hotelTotal + $travelTotal + $stationeryTotal + $miscTotal + $otherManualTotal + $systemTravelTotal),
             ];
         })->values();
 
         $totals = [
-            'food' => $statementData->sum('food'),
-            'hotel' => $statementData->sum('hotel'),
-            'travel' => $statementData->sum('travel'),
-            'misc' => $statementData->sum('misc'),
-            'other' => $statementData->sum('other'),
-            'system_travel' => $statementData->sum('system_travel'),
-            'grand_total' => $statementData->sum('day_total'),
+            'food' => (float) $statementData->sum('food'),
+            'hotel' => (float) $statementData->sum('hotel'),
+            'travel' => (float) $statementData->sum('travel'),
+            'stationery' => (float) $statementData->sum('stationery'),
+            'misc' => (float) $statementData->sum('misc'),
+            'other' => (float) $statementData->sum('other'),
+            'system_travel' => (float) $statementData->sum('system_travel'),
+            'grand_total' => (float) $statementData->sum('day_total'),
         ];
 
         return view('admin.expenses.reports.statement', compact('user', 'month', 'monthInput', 'statementData', 'totals'));

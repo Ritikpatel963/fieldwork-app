@@ -124,6 +124,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
                 Route::get('/create', [PartyController::class, 'create'])->name('create');
                 Route::post('/', [PartyController::class, 'store'])->name('store');
                 Route::get('/bulk-import', [PartyController::class, 'bulkImportForm'])->name('bulk-import');
+                Route::post('/bulk-import/preview', [PartyController::class, 'bulkImportPreview'])->name('bulk-import.preview');
                 Route::post('/bulk-import', [PartyController::class, 'bulkImport'])->name('bulk-import.process');
             });
 
@@ -144,22 +145,32 @@ Route::prefix('admin')->name('admin.')->group(function () {
 
         // ── Farmer Management ──────────────────────────────────────────────────
         Route::prefix('farmers')->name('farmers.')->group(function () {
-            // Read-only — requires farmers.view, farmers.manage, or team/all/own scopes
-            Route::middleware('permission:farmers.view|farmers.manage|farmers.view-team|farmers.view-all|farmers.view-own')->group(function () {
-                Route::get('/', [\App\Http\Controllers\Admin\FarmerController::class, 'index'])->name('index');
-                Route::get('/data', [\App\Http\Controllers\Admin\FarmerController::class, 'data'])->name('data');
-                Route::get('/export', [\App\Http\Controllers\Admin\FarmerController::class, 'exportCsv'])->name('export');
-                Route::get('/{id}', [\App\Http\Controllers\Admin\FarmerController::class, 'show'])->name('show');
-                Route::get('/{id}/assignment-history', [\App\Http\Controllers\Admin\FarmerController::class, 'assignmentHistory'])->name('assignment-history');
-            });
-
+            // ── Specific Routes (must come BEFORE wildcard {id} routes) ──
+            
             // Create — requires farmers.create or farmers.manage
             Route::middleware('permission:farmers.create|farmers.manage')->group(function () {
                 Route::get('/create/new', [\App\Http\Controllers\Admin\FarmerController::class, 'create'])->name('create');
                 Route::post('/', [\App\Http\Controllers\Admin\FarmerController::class, 'store'])->name('store');
+                
+                // Bulk Import Routes (MUST be before /{id} route)
+                Route::get('/bulk-import', [\App\Http\Controllers\Admin\FarmerController::class, 'showBulkImportForm'])->name('bulk-import');
+                Route::post('/bulk-import/preview', [\App\Http\Controllers\Admin\FarmerController::class, 'previewBulkImport'])->name('bulk-import.preview');
+                Route::post('/bulk-import/process', [\App\Http\Controllers\Admin\FarmerController::class, 'processBulkImport'])->name('bulk-import.process');
+                Route::get('/download-template', [\App\Http\Controllers\Admin\FarmerController::class, 'downloadTemplate'])->name('download-template');
             });
 
-            // Edit / Assign / Toggle — requires farmers.edit or farmers.manage
+            // ── Read-only Routes ──
+            Route::middleware('permission:farmers.view|farmers.manage|farmers.view-team|farmers.view-all|farmers.view-own')->group(function () {
+                Route::get('/', [\App\Http\Controllers\Admin\FarmerController::class, 'index'])->name('index');
+                Route::get('/data', [\App\Http\Controllers\Admin\FarmerController::class, 'data'])->name('data');
+                Route::get('/export', [\App\Http\Controllers\Admin\FarmerController::class, 'exportCsv'])->name('export');
+                
+                // Wildcard routes LAST (will match anything not matched above)
+                Route::get('/{id}', [\App\Http\Controllers\Admin\FarmerController::class, 'show'])->name('show');
+                Route::get('/{id}/assignment-history', [\App\Http\Controllers\Admin\FarmerController::class, 'assignmentHistory'])->name('assignment-history');
+            });
+
+            // ── Edit / Assign / Toggle ──
             Route::middleware('permission:farmers.edit|farmers.manage|farmers.assign|farmers.toggle-status')->group(function () {
                 Route::get('/{id}/edit', [\App\Http\Controllers\Admin\FarmerController::class, 'edit'])->name('edit');
                 Route::put('/{id}', [\App\Http\Controllers\Admin\FarmerController::class, 'update'])->name('update');
@@ -168,7 +179,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
                 Route::post('/assign', [\App\Http\Controllers\Admin\FarmerController::class, 'assign'])->name('assign');
             });
 
-            // Delete — requires farmers.delete or farmers.manage
+            // ── Delete ──
             Route::delete('/{id}', [\App\Http\Controllers\Admin\FarmerController::class, 'destroy'])->middleware('permission:farmers.delete|farmers.manage')->name('destroy');
         });
 

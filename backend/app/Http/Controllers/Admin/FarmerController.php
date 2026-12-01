@@ -631,5 +631,513 @@ class FarmerController extends Controller
 
         return back()->with('status', "GPS coordinates for {$farmer->name} have been reset successfully.");
     }
+
+    // ═══════════════════════════════════════════════════════════════
+    // BULK IMPORT METHODS
+    // ═══════════════════════════════════════════════════════════════
+
+    /**
+     * Show bulk import upload form.
+     */
+    public function showBulkImportForm()
+    {
+        $this->authorize('create', Farmer::class);
+        
+        // Fetch employees for assignment dropdown (with roles for role_name accessor)
+        $employees = DataScope::assignableUsers()
+            ->with('roles')
+            ->orderBy('name')
+            ->get(['id', 'name', 'email']);
+        
+        return view('admin.farmers.bulk-import', compact('employees'));
+    }
+
+    /**
+     * Download Excel template for farmer bulk import.
+     */
+    public function downloadTemplate()
+    {
+        $this->authorize('create', Farmer::class);
+
+        $headers = [
+            'Content-Type'        => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="farmer_bulk_import_template.xlsx"',
+            'Cache-Control'       => 'max-age=0',
+        ];
+
+        $callback = function () {
+            $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+            $sheet = $spreadsheet->getActiveSheet();
+            $sheet->setTitle('Farmers');
+
+            // Headers
+            $headers = [
+                'name', 'mobile', 'father_or_husband_name', 'state', 'district', 'area',
+                'village', 'address', 'pincode', 'total_land_acres', 'major_crops',
+                'irrigation_type', 'soil_type', 'is_active', 'emp_email'
+            ];
+            $sheet->fromArray($headers, null, 'A1');
+
+            // Sample data row
+            $sampleRow = [
+                'Ramesh Kumar',
+                '9876543210',
+                'Suresh Kumar',
+                'Gujarat',
+                'Ahmedabad',
+                'Sanand GIDC',
+                'Sanand',
+                '123 Farm Road, Sanand',
+                '382110',
+                '5.5',
+                'Cotton, Wheat',
+                'Drip',
+                'Loamy',
+                '1',
+                'employee@company.com'
+            ];
+            $sheet->fromArray($sampleRow, null, 'A2');
+
+            // Style header row
+            $headerStyle = [
+                'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+                'fill' => ['fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID, 'startColor' => ['rgb' => '4F46E5']],
+                'alignment' => ['horizontal' => \PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER],
+            ];
+            $sheet->getStyle('A1:O1')->applyFromArray($headerStyle);
+
+            // Auto-size columns
+            foreach (range('A', 'O') as $col) {
+                $sheet->getColumnDimension($col)->setAutoSize(true);
+            }
+
+            $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
+            $writer->save('php://output');
+        };
+
+        return response()->stream($callback, 200, $headers);
+    }
+
+    /**
+     * Preview bulk import data with validation.
+     */
+    public function previewBulkImport(Request $request)
+    {
+        $this->authorize('create', Farmer::class);
+
+        $request->validate([
+            'csv_file' => 'required|file|mimes:xlsx,xls,csv|max:10240',
+        ], [
+            'csv_file.required' => 'Please select a CSV or Excel file to upload.',
+            'csv_file.mimes' => 'File must be CSV, XLS, or XLSX format.',
+            'csv_file.max' => 'File size must not exceed 10 MB.',
+        ]);
+
+        try {
+            $file = $request->file('csv_file');
+            $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($file->getRealPath());
+            $sheet = $spreadsheet->getActiveSheet();
+            $data = $sheet->toArray(null, true, true, true);
+
+            if (empty($data) || count($data) < 2) {
+                return redirect()->route('admin.farmers.bulk-import')->withErrors(['csv_file' => 'File is empty or has no data rows.']);
+            }
+
+            $rawHeader = array_values($data[1]);
+            $header = array_map(function ($col) {
+                return strtolower(trim(str_replace([' ', '_', '-'], '', $col ?? '')));
+            }, $rawHeader);
+
+            $columnMapping = $this->detectColumnMappingForFarmer($header);
+
+            if (!isset($columnMapping['name'])) {
+                return redirect()->route('admin.farmers.bulk-import')->withErrors(['csv_file' => 'Required column "Name" not found in the uploaded file.']);
+            }
+
+            // Extract data rows
+            $rows = [];
+            for ($i = 2; $i <= count($data); $i++) {
+                if (!isset($data[$i])) continue;
+                $row = array_values($data[$i]);
+                if (empty(trim($row[0] ?? ''))) continue;
+                $rows[] = $row;
+            }
+
+            if (empty($rows)) {
+                return redirect()->route('admin.farmers.bulk-import')->withErrors(['csv_file' => 'No valid data rows found.']);
+            }
+
+            $totalRows = count($rows);
+            $previewRows = array_slice($rows, 0, 10);
+
+            // District validation
+            $validation = $this->validateDistrictsWithSuggestions($rows, $columnMapping);
+
+            // Store file temporarily
+            $tempPath = 'temp_imports/farmer_' . uniqid() . '.' . $file->getClientOriginalExtension();
+            $file->storeAs('', $tempPath);
+
+            $employees = DataScope::assignableUsers()->with('roles')->orderBy('name')->get(['id', 'name', 'email']);
+
+            return view('admin.farmers.bulk-import-preview', compact(
+                'rawHeader',
+                'columnMapping',
+                'previewRows',
+                'totalRows',
+                'tempPath',
+                'validation',
+                'employees'
+            ));
+
+        } catch (\Exception $e) {
+            return redirect()->route('admin.farmers.bulk-import')->withErrors(['csv_file' => 'Failed to process file: ' . $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Process and import farmers from Excel.
+     */
+    public function processBulkImport(Request $request)
+    {
+        $this->authorize('create', Farmer::class);
+
+        $request->validate([
+            'temp_file_path'      => 'required|string',
+            'duplicate_handling'  => 'required|in:skip,update',
+            'assign_employee_id'  => 'nullable|exists:users,id',
+            'apply_corrections'   => 'nullable|boolean',
+        ]);
+
+        try {
+            $filePath = storage_path('app/' . $request->temp_file_path);
+            if (!file_exists($filePath)) {
+                return back()->withErrors(['error' => 'Temporary file not found. Please re-upload.']);
+            }
+
+            $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($filePath);
+            $sheet = $spreadsheet->getActiveSheet();
+            $data = $sheet->toArray(null, true, true, true);
+
+            $rawHeader = array_values($data[1]);
+            $header = array_map(function ($col) {
+                return strtolower(trim(str_replace([' ', '_', '-'], '', $col ?? '')));
+            }, $rawHeader);
+
+            $columnMapping = $this->detectColumnMappingForFarmer($header);
+
+            $rows = [];
+            for ($i = 2; $i <= count($data); $i++) {
+                if (!isset($data[$i])) continue;
+                $row = array_values($data[$i]);
+                if (empty(trim($row[0] ?? ''))) continue;
+                $rows[] = $row;
+            }
+
+            // Apply district corrections if requested
+            if ($request->apply_corrections) {
+                $validation = $this->validateDistrictsWithSuggestions($rows, $columnMapping);
+                foreach ($validation['invalidRows'] as $issue) {
+                    if (!empty($issue['suggested_district'])) {
+                        $rowIndex = $issue['row_number'] - 2;
+                        if (isset($rows[$rowIndex]) && isset($columnMapping['district'])) {
+                            $rows[$rowIndex][$columnMapping['district']] = $issue['suggested_district'];
+                        }
+                    }
+                }
+            }
+
+            // Build employee email to ID map
+            $employees = User::where('is_active', true)->get(['id', 'email']);
+            $emailToId = [];
+            foreach ($employees as $emp) {
+                if (!empty($emp->email)) {
+                    $emailToId[strtolower(trim($emp->email))] = $emp->id;
+                }
+            }
+
+            $globalEmployeeId = $request->filled('assign_employee_id') ? (int)$request->assign_employee_id : null;
+            $duplicateHandling = $request->duplicate_handling;
+
+            $imported = 0;
+            $updated = 0;
+            $skipped = 0;
+            $errors = [];
+
+            DB::beginTransaction();
+            try {
+                foreach ($rows as $index => $row) {
+                    $farmerData = [];
+                    foreach ($columnMapping as $field => $colIndex) {
+                        $farmerData[$field] = trim($row[$colIndex] ?? '');
+                    }
+
+                    $name = $farmerData['name'] ?? null;
+                    if (empty($name)) {
+                        $errors[] = "Row " . ($index + 2) . ": Name is required.";
+                        continue;
+                    }
+
+                    // Check for duplicate by name+mobile OR by farmer_code if provided
+                    $existing = Farmer::where(function($q) use ($name, $farmerData) {
+                        $q->where('name', $name);
+                        if (!empty($farmerData['mobile'])) {
+                            $q->where('mobile', $farmerData['mobile']);
+                        }
+                    })->first();
+                    
+                    // Also check if farmer_code exists (if provided in Excel)
+                    if (!$existing && !empty($farmerData['farmer_code'])) {
+                        $existing = Farmer::where('farmer_code', $farmerData['farmer_code'])->first();
+                    }
+
+                    if ($existing) {
+                        if ($duplicateHandling === 'skip') {
+                            $skipped++;
+                            // Update assignment if emp_email provided
+                            if (!empty($farmerData['employee_email'])) {
+                                $empEmail = strtolower(trim($farmerData['employee_email']));
+                                if (isset($emailToId[$empEmail])) {
+                                    $this->assignFarmerToEmployee($existing->id, $emailToId[$empEmail]);
+                                }
+                            } elseif ($globalEmployeeId) {
+                                $this->assignFarmerToEmployee($existing->id, $globalEmployeeId);
+                            }
+                            continue;
+                        } else {
+                            // Update existing
+                            $this->updateFarmerFromImport($existing, $farmerData);
+                            $updated++;
+                            continue;
+                        }
+                    }
+
+                    // Create new farmer
+                    $district = !empty($farmerData['district']) ? District::firstOrCreate(['name' => $farmerData['district'], 'is_active' => true]) : null;
+                    $area = null;
+                    if ($district && !empty($farmerData['area'])) {
+                        $area = Area::firstOrCreate([
+                            'name' => $farmerData['area'],
+                            'district_id' => $district->id,
+                            'is_active' => true
+                        ]);
+                    }
+
+                    // Use farmer_code from Excel if provided, otherwise generate new one
+                    if (!empty($farmerData['farmer_code'])) {
+                        $farmerCode = $farmerData['farmer_code'];
+                    } else {
+                        $nextId = (Farmer::max('id') ?? 0) + 1;
+                        $farmerCode = 'FRM-' . str_pad($nextId, 4, '0', STR_PAD_LEFT);
+                    }
+
+                    $farmer = Farmer::create([
+                        'farmer_code'            => $farmerCode,
+                        'name'                   => $name,
+                        'mobile'                 => $farmerData['mobile'] ?? null,
+                        'father_or_husband_name' => $farmerData['father_or_husband_name'] ?? null,
+                        'state'                  => $farmerData['state'] ?? 'Gujarat',
+                        'district_id'            => $district?->id,
+                        'area_id'                => $area?->id,
+                        'village'                => $farmerData['village'] ?? null,
+                        'address'                => $farmerData['address'] ?? null,
+                        'pincode'                => $farmerData['pincode'] ?? null,
+                        'total_land_acres'       => !empty($farmerData['total_land_acres']) ? (float)$farmerData['total_land_acres'] : null,
+                        'major_crops'            => $farmerData['major_crops'] ?? null,
+                        'irrigation_type'        => $farmerData['irrigation_type'] ?? null,
+                        'soil_type'              => $farmerData['soil_type'] ?? null,
+                        'is_active'              => !empty($farmerData['is_active']) ? (bool)$farmerData['is_active'] : true,
+                        'submitted_by'           => auth()->id(),
+                    ]);
+
+                    // Assign to employee
+                    $userId = $globalEmployeeId;
+                    if (!empty($farmerData['employee_email'])) {
+                        $empEmail = strtolower(trim($farmerData['employee_email']));
+                        if (isset($emailToId[$empEmail])) {
+                            $userId = $emailToId[$empEmail];
+                        }
+                    }
+
+                    if ($userId) {
+                        FarmerEmployeeMap::create([
+                            'farmer_id'   => $farmer->id,
+                            'employee_id' => $userId,
+                            'assigned_by' => auth()->id(),
+                            'assigned_at' => now(),
+                            'is_active'   => true,
+                        ]);
+                    }
+
+                    $imported++;
+                }
+
+                DB::commit();
+
+                // Clean up temp file
+                if (file_exists($filePath)) {
+                    unlink($filePath);
+                }
+
+                $message = "Bulk import completed: {$imported} farmers imported, {$updated} updated, {$skipped} skipped.";
+                if (!empty($errors)) {
+                    $message .= " Errors: " . implode('; ', array_slice($errors, 0, 5));
+                }
+
+                return redirect()->route('admin.farmers.index')->with('status', $message);
+
+            } catch (\Exception $e) {
+                DB::rollBack();
+                return back()->withErrors(['error' => 'Import failed: ' . $e->getMessage()]);
+            }
+
+        } catch (\Exception $e) {
+            return back()->withErrors(['error' => 'Processing error: ' . $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Detect column mapping for farmer fields.
+     */
+    protected function detectColumnMappingForFarmer(array $normalizedHeaders): array
+    {
+        $fieldAliases = [
+            'farmer_code'            => ['farmercode', 'code', 'farmerid', 'id'],
+            'name'                   => ['name', 'farmername', 'farmer'],
+            'mobile'                 => ['mobile', 'phone', 'contact', 'mobilenumber', 'phonenumber'],
+            'father_or_husband_name' => ['fatherorhusbandname', 'father', 'husband', 'fathername', 'husbandname'],
+            'state'                  => ['state', 'province', 'statename'],
+            'district'               => ['district', 'districtname', 'dist'],
+            'area'                   => ['area', 'areaname', 'beat', 'territory'],
+            'village'                => ['village', 'villagename', 'town'],
+            'address'                => ['address', 'fulladdress', 'location', 'addr'],
+            'pincode'                => ['pincode', 'pin', 'postalcode', 'zip', 'zipcode'],
+            'total_land_acres'       => ['totallandacres', 'land', 'landarea', 'acres', 'totalland'],
+            'major_crops'            => ['majorcrops', 'crops', 'crop', 'cropping'],
+            'irrigation_type'        => ['irrigationtype', 'irrigation', 'wateringsystem'],
+            'soil_type'              => ['soiltype', 'soil'],
+            'is_active'              => ['isactive', 'active', 'status', 'enabled'],
+            'employee_email'         => ['employeeemail', 'empemail', 'assignedto', 'employee', 'rep'],
+        ];
+
+        $mapping = [];
+        foreach ($normalizedHeaders as $index => $normalizedHeader) {
+            foreach ($fieldAliases as $standardField => $aliases) {
+                foreach ($aliases as $alias) {
+                    if ($normalizedHeader === $alias || str_contains($normalizedHeader, $alias) || str_contains($alias, $normalizedHeader)) {
+                        if (!isset($mapping[$standardField])) {
+                            $mapping[$standardField] = $index;
+                            break 2;
+                        }
+                    }
+                }
+            }
+        }
+        return $mapping;
+    }
+
+    /**
+     * Validate districts and provide suggestions (reuses party logic).
+     */
+    protected function validateDistrictsWithSuggestions(array $rows, array $columnMapping): array
+    {
+        if (!isset($columnMapping['district'])) {
+            return ['validCount' => count($rows), 'invalidCount' => 0, 'invalidRows' => []];
+        }
+
+        $jsonPath = resource_path('data/india_states_districts.json');
+        if (!file_exists($jsonPath)) {
+            return ['validCount' => count($rows), 'invalidCount' => 0, 'invalidRows' => []];
+        }
+
+        $statesData = json_decode(file_get_contents($jsonPath), true);
+        $validDistricts = [];
+        foreach ($statesData as $state) {
+            foreach ($state['districts'] as $district) {
+                $validDistricts[] = strtolower(trim($district));
+            }
+        }
+
+        $validCount = 0;
+        $invalidRows = [];
+
+        foreach ($rows as $index => $row) {
+            $districtValue = trim($row[$columnMapping['district']] ?? '');
+            if (empty($districtValue)) {
+                $validCount++;
+                continue;
+            }
+
+            $normalized = strtolower(trim($districtValue));
+            if (in_array($normalized, $validDistricts)) {
+                $validCount++;
+            } else {
+                $suggestion = \App\Helpers\FuzzyMatcher::findClosest($districtValue, array_map('ucfirst', $validDistricts));
+                $invalidRows[] = [
+                    'row_number'         => $index + 2,
+                    'original_district'  => $districtValue,
+                    'suggested_district' => $suggestion['match'] ?? null,
+                    'confidence'         => $suggestion['confidence'] ?? 0,
+                    'suggested_state'    => null,
+                ];
+            }
+        }
+
+        return [
+            'validCount'   => $validCount,
+            'invalidCount' => count($invalidRows),
+            'invalidRows'  => $invalidRows,
+        ];
+    }
+
+    /**
+     * Helper: Assign farmer to employee.
+     */
+    protected function assignFarmerToEmployee(int $farmerId, int $employeeId): void
+    {
+        $current = FarmerEmployeeMap::where('farmer_id', $farmerId)->where('is_active', true)->first();
+        if ($current && $current->employee_id === $employeeId) {
+            return;
+        }
+
+        FarmerEmployeeMap::where('farmer_id', $farmerId)->update(['is_active' => false]);
+        FarmerEmployeeMap::create([
+            'farmer_id'   => $farmerId,
+            'employee_id' => $employeeId,
+            'assigned_by' => auth()->id(),
+            'assigned_at' => now(),
+            'is_active'   => true,
+        ]);
+    }
+
+    /**
+     * Helper: Update farmer from import data.
+     */
+    protected function updateFarmerFromImport(Farmer $farmer, array $data): void
+    {
+        $district = !empty($data['district']) ? District::firstOrCreate(['name' => $data['district'], 'is_active' => true]) : null;
+        $area = null;
+        if ($district && !empty($data['area'])) {
+            $area = Area::firstOrCreate([
+                'name' => $data['area'],
+                'district_id' => $district->id,
+                'is_active' => true
+            ]);
+        }
+
+        $farmer->update([
+            'mobile'                 => $data['mobile'] ?? $farmer->mobile,
+            'father_or_husband_name' => $data['father_or_husband_name'] ?? $farmer->father_or_husband_name,
+            'state'                  => $data['state'] ?? $farmer->state,
+            'district_id'            => $district?->id ?? $farmer->district_id,
+            'area_id'                => $area?->id ?? $farmer->area_id,
+            'village'                => $data['village'] ?? $farmer->village,
+            'address'                => $data['address'] ?? $farmer->address,
+            'pincode'                => $data['pincode'] ?? $farmer->pincode,
+            'total_land_acres'       => !empty($data['total_land_acres']) ? (float)$data['total_land_acres'] : $farmer->total_land_acres,
+            'major_crops'            => $data['major_crops'] ?? $farmer->major_crops,
+            'irrigation_type'        => $data['irrigation_type'] ?? $farmer->irrigation_type,
+            'soil_type'              => $data['soil_type'] ?? $farmer->soil_type,
+        ]);
+    }
 }
 

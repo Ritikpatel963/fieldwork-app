@@ -1050,7 +1050,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "800",
     color: "#111827",
-    marginBottom: 12,
   },
   emptyState: { alignItems: "center", paddingVertical: 20 },
   emptyStateText: { color: "#8e8e8e", marginTop: 8, fontWeight: "600" },

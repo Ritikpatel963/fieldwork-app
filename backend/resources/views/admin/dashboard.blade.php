@@ -95,17 +95,17 @@
     <div class="metric-card">
         <div class="flex items-start justify-between">
             <div>
-                <p class="metric-label">Total Sales Value</p>
-                <p class="mt-3 text-2xl font-black text-ink-900 tabular-nums kpi-val" data-key="order_value" data-format="currency">
-                    <span class="kpi-skeleton animate-pulse bg-slate-200 rounded w-20 h-8 inline-block"></span>
+                <p class="metric-label">Active Sales Officers</p>
+                <p class="mt-3 text-3xl font-black text-ink-900 kpi-val" data-key="active_officers_today">
+                    <span class="kpi-skeleton animate-pulse bg-slate-200 rounded w-12 h-8 inline-block"></span>
                 </p>
             </div>
-            <span class="metric-icon bg-rose-50 text-rose-700">
-                <x-lucide-shopping-bag class="w-5 h-5" />
+            <span class="metric-icon bg-violet-50 text-violet-700">
+                <x-lucide-user-check class="w-5 h-5" />
             </span>
         </div>
-        <a href="{{ route('admin.orders.index') }}" class="mt-5 inline-flex text-sm font-semibold text-brand-600 hover:text-brand-700">
-            View orders →
+        <a href="{{ route('admin.day-starts.index') }}" class="mt-5 inline-flex text-sm font-semibold text-brand-600 hover:text-brand-700">
+            Started day today →
         </a>
     </div>
 </div>
@@ -113,12 +113,12 @@
 {{-- Activity + Access --}}
 <div class="grid grid-cols-1 gap-6 xl:grid-cols-[1fr_400px]">
 
-    {{-- Recent Store Visits --}}
+    {{-- Recent Visits (Dealers & Farmers) --}}
     <div class="panel overflow-hidden">
         <div class="panel-header flex items-center justify-between">
             <div>
-                <h2 class="text-section-title">Recent Store Visits</h2>
-                <p class="text-caption mt-0.5">Live store check-in & check-out logs from field workers.</p>
+                <h2 class="text-section-title">Recent Visits</h2>
+                <p class="text-caption mt-0.5">Live store & farm check-in and check-out logs from field workers.</p>
             </div>
             <x-button href="{{ route('admin.visits.index') }}" variant="secondary">View all</x-button>
         </div>
@@ -127,7 +127,7 @@
             <table class="data-table">
                 <thead>
                     <tr>
-                        <th>Party (Store)</th>
+                        <th>Destination (Party / Farmer)</th>
                         <th>Field Worker</th>
                         <th>Check-in / Out</th>
                         <th>Status</th>
@@ -136,10 +136,36 @@
                 </thead>
                 <tbody>
                     @forelse ($recentVisits as $visit)
+                        @php
+                            $isFarmer = $visit->isFarmerVisit();
+                        @endphp
                         <tr>
                             <td>
-                                <div class="text-body-emphasis">{{ $visit->party?->name ?? 'Unknown Party' }}</div>
-                                <div class="text-caption">{{ $visit->party?->city ?? '—' }} ({{ $visit->party?->party_code ?? '' }})</div>
+                                @if($isFarmer)
+                                    <div class="flex items-center gap-1.5 mb-1">
+                                        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                            <x-lucide-tractor class="w-3 h-3 text-emerald-600 shrink-0" />
+                                            <span>Farmer</span>
+                                        </span>
+                                    </div>
+                                    <div class="text-body-emphasis font-bold text-ink-900">{{ $visit->farmer?->name ?? 'Unknown Farmer' }}</div>
+                                    <div class="text-caption text-slate-500">
+                                        {{ $visit->farmer?->village ?: ($visit->farmer?->address ?: '—') }}
+                                        {{ $visit->farmer?->farmer_code ? '(' . $visit->farmer->farmer_code . ')' : '' }}
+                                    </div>
+                                @else
+                                    <div class="flex items-center gap-1.5 mb-1">
+                                        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                            <x-lucide-store class="w-3 h-3 text-indigo-600 shrink-0" />
+                                            <span>{{ ucfirst($visit->party?->party_type ?? 'Dealer') }}</span>
+                                        </span>
+                                    </div>
+                                    <div class="text-body-emphasis font-bold text-ink-900">{{ $visit->party?->name ?? 'Unknown Party' }}</div>
+                                    <div class="text-caption text-slate-500">
+                                        {{ $visit->party?->city ?: '—' }}
+                                        {{ $visit->party?->party_code ? '(' . $visit->party->party_code . ')' : '' }}
+                                    </div>
+                                @endif
                             </td>
                             <td>
                                 <div class="text-body font-medium">{{ $visit->user ? $visit->user->name . ' (' . $visit->user->role_name . ')' : '—' }}</div>
@@ -167,7 +193,7 @@
                             <td colspan="5" class="py-12 text-center">
                                 <div class="flex flex-col items-center gap-2 text-ink-400">
                                     <x-lucide-inbox class="w-8 h-8" />
-                                    <p class="text-sm">No store visits recorded yet.</p>
+                                    <p class="text-sm">No visits recorded yet.</p>
                                 </div>
                             </td>
                         </tr>
@@ -222,7 +248,7 @@
                     <x-lucide-users class="w-4 h-4 text-ink-400" />
                 </x-button>
                 <x-button href="{{ route('admin.visits.index') }}" variant="secondary" class="justify-between">
-                    <span>Store Visits Log</span>
+                    <span>Visits Log (Dealers & Farmers)</span>
                     <x-lucide-map-pin class="w-4 h-4 text-ink-400" />
                 </x-button>
                 <x-button href="{{ route('admin.orders.index') }}" variant="secondary" class="justify-between">

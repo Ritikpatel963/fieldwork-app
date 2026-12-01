@@ -4,10 +4,12 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
+use App\Models\DayStart;
 use App\Models\Order;
 use App\Models\User;
 use App\Models\Visit;
 use App\Services\DataScope;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Spatie\Permission\Models\Role;
 
@@ -21,7 +23,7 @@ class DashboardController extends Controller
     {
         return view('admin.dashboard', [
             'recentUsers'  => $this->scopedUsersQuery()->with('roles')->latest()->limit(5)->get(),
-            'recentVisits' => $this->scopedVisitsQuery()->with(['user', 'party', 'dayStart'])->latest('check_in_time')->limit(6)->get(),
+            'recentVisits' => $this->scopedVisitsQuery()->with(['user', 'party', 'farmer', 'dayStart'])->latest('check_in_time')->limit(6)->get(),
         ]);
     }
 
@@ -46,8 +48,16 @@ class DashboardController extends Controller
             'visit_orders'     => (clone $orderQuery)->where(function ($q) {
                 $q->where('order_source', 'visit')->orWhereNull('order_source');
             })->count(),
-            'order_value'      => (clone $orderQuery)->sum('total_amount'),
-            'roles'            => Role::count(),
+            'order_value'           => (clone $orderQuery)->sum('total_amount'),
+            'active_officers_today' => $this->scopedDayStartsQuery()
+                ->whereDate('date', Carbon::today())
+                ->where(function ($q) {
+                    $q->whereNull('status')->orWhere('status', '!=', 'rejected');
+                })
+                ->whereHas('user', fn ($q) => $q->where('is_active', true))
+                ->distinct('user_id')
+                ->count('user_id'),
+            'roles'                 => Role::count(),
         ]);
     }
 
@@ -56,6 +66,11 @@ class DashboardController extends Controller
     private function scopedUsersQuery()
     {
         return User::visibleToUser();
+    }
+
+    private function scopedDayStartsQuery()
+    {
+        return DayStart::visibleToUser();
     }
 
     private function scopedPartiesQuery()

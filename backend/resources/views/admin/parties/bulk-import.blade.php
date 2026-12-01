@@ -69,15 +69,15 @@
             {{-- Upload Card --}}
             <section class="panel">
                 <div class="panel-header">
-                    <h2 class="font-semibold text-slate-950">📤 Upload CSV File</h2>
+                    <h2 class="font-semibold text-slate-950">📤 Upload CSV or Excel File</h2>
                     <p class="mt-1 text-sm text-slate-500">
-                        Upload a CSV file containing party details. All existing fields from the Add Party form
-                        are supported — including optional employee assignment per row.
+                        Upload a CSV or Excel file (.xlsx, .xls) containing party details. All existing fields from the Add Party form
+                        are supported — including optional employee assignment per row. <strong>Column order doesn't matter</strong> — just ensure the header names match.
                     </p>
                 </div>
 
                 <form method="POST"
-                      action="{{ route('admin.parties.bulk-import.process') }}"
+                      action="{{ route('admin.parties.bulk-import.preview') }}"
                       enctype="multipart/form-data"
                       class="p-6 space-y-6"
                       id="importForm">
@@ -86,19 +86,19 @@
                     {{-- File Upload Drop Zone --}}
                     <div>
                         <label class="form-label">
-                            CSV File <span class="text-red-500">*</span>
+                            CSV or Excel File <span class="text-red-500">*</span>
                         </label>
                         <div id="dropZone"
                              class="mt-1 flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-6 py-10 text-center transition hover:border-indigo-400 hover:bg-indigo-50 cursor-pointer">
                             <span class="text-4xl">📄</span>
                             <div>
-                                <p class="font-semibold text-slate-700">Drag & drop your CSV here</p>
+                                <p class="font-semibold text-slate-700">Drag & drop your CSV or Excel here</p>
                                 <p class="mt-1 text-sm text-slate-500">or click to browse</p>
                             </div>
                             <input type="file"
                                    id="csv_file"
                                    name="csv_file"
-                                   accept=".csv,.txt"
+                                   accept=".csv,.txt,.xlsx,.xls"
                                    class="hidden"
                                    required>
                             <div id="fileInfo" class="hidden mt-1">
@@ -111,7 +111,7 @@
                         @error('csv_file')
                             <p class="mt-1 text-sm text-red-600">{{ $message }}</p>
                         @enderror
-                        <p class="mt-1.5 text-xs text-slate-400">Accepted: .csv — Max size: 2 MB</p>
+                        <p class="mt-1.5 text-xs text-slate-400">Accepted: .csv, .xlsx, .xls — Max size: 10 MB</p>
                     </div>
 
                     {{-- Duplicate Handling --}}
@@ -160,7 +160,7 @@
                     {{-- Submit --}}
                     <div class="flex items-center gap-3 border-t border-slate-100 pt-5">
                         <button type="submit" id="submitBtn" class="btn-primary gap-2">
-                            <span id="submitLabel">⬆️ Import Parties</span>
+                            <span id="submitLabel">👁️ Preview & Review Mapping</span>
                         </button>
                         <a href="{{ route('admin.parties.index') }}" class="btn-secondary">Cancel</a>
                     </div>
@@ -177,14 +177,21 @@
                 <div class="panel-header">
                     <h3 class="font-semibold text-slate-950">📥 Download Template</h3>
                     <p class="mt-1 text-sm text-slate-500">
-                        Start with our ready-made CSV template. Open in Excel or Google Sheets, fill in your data, then save as CSV.
+                        Start with our ready-made template. Download in your preferred format, fill in your data, and upload.
                     </p>
                 </div>
-                <div class="p-5">
-                    <a href="{{ route('admin.parties.download-template') }}"
+                <div class="p-5 space-y-3">
+                    <a href="{{ route('admin.parties.download-template', ['format' => 'excel']) }}"
                        class="btn-primary w-full justify-center">
-                        ⬇️ Download CSV Template
+                        📊 Download Excel Template (.xlsx)
                     </a>
+                    <a href="{{ route('admin.parties.download-template', ['format' => 'csv']) }}"
+                       class="btn-secondary w-full justify-center">
+                        📄 Download CSV Template (.csv)
+                    </a>
+                    <p class="text-xs text-slate-500 italic mt-2">
+                        💡 <strong>Tip:</strong> Excel format has better formatting and is easier to edit. CSV works with any spreadsheet app.
+                    </p>
                 </div>
             </section>
 
@@ -192,7 +199,10 @@
             <section class="panel">
                 <div class="panel-header">
                     <h3 class="font-semibold text-slate-950">📋 Column Reference</h3>
-                    <p class="mt-1 text-sm text-slate-500">First row must be the header. Column order doesn't matter.</p>
+                    <p class="mt-1 text-sm text-slate-500">
+                        First row must be the header. <strong class="text-indigo-600">Column order doesn't matter!</strong> 
+                        The system will auto-detect columns by name (supports aliases like "Phone" for "Mobile").
+                    </p>
                 </div>
                 <div class="p-5">
                     <div class="space-y-3">
@@ -371,7 +381,7 @@ document.addEventListener('DOMContentLoaded', function () {
     // Show spinner on submit
     document.getElementById('importForm').addEventListener('submit', function () {
         submitBtn.disabled = true;
-        submitLbl.textContent = '⏳ Importing… please wait';
+        submitLbl.textContent = '⏳ Processing… please wait';
         submitBtn.classList.add('opacity-60', 'cursor-not-allowed');
     });
 });

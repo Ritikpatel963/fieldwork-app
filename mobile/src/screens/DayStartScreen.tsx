@@ -262,6 +262,7 @@ export default function DayStartScreen() {
   );
 
   const totalPlacesSelected = selectedCount + selectedFarmerCount;
+  const isVehicleNoRequired = vehicleType ? Boolean(vehicleType.requires_vehicle_no) : true;
 
   // ── Submit ────────────────────────────────────────────────────────────────
   async function handleSubmit() {
@@ -273,7 +274,7 @@ export default function DayStartScreen() {
       return;
     }
 
-    if (!vehicleNo.trim()) {
+    if (isVehicleNoRequired && !vehicleNo.trim()) {
       Alert.alert(
         "Vehicle Number Required",
         "Please enter your Vehicle Number to start your day.",
@@ -301,7 +302,7 @@ export default function DayStartScreen() {
         area_name_custom: areaCustomNames || undefined,
         visit_place: visitPlaceStr || undefined,
         remarks: purposeDetails.trim() || undefined,
-        vehicle_no: vehicleNo.trim(),
+        vehicle_no: vehicleNo.trim() || undefined,
         opening_km: openingKm || undefined,
         opening_km_image_uri: kmPhotoUri ?? undefined,
         party_ids: Object.entries(selectedPartyIds)
@@ -397,12 +398,12 @@ export default function DayStartScreen() {
             onPress={() => setPickerOpen("vehicleType")}
           />
 
-          {/* Vehicle No — Required */}
+          {/* Vehicle No — Dynamic based on Vehicle Type setting */}
           <FieldInput
-            label="Vehicle No. *"
+            label={isVehicleNoRequired ? "Vehicle No. *" : "Vehicle No. (Optional)"}
             value={vehicleNo}
             onChangeText={(v) => setVehicleNo(v.toUpperCase())}
-            placeholder="e.g. GJ01AB1234 / MH12AB1234"
+            placeholder={isVehicleNoRequired ? "e.g. GJ01AB1234 / MH12AB1234" : "Optional (e.g. GJ01AB1234)"}
             autoCapitalize="characters"
           />
 
