@@ -1,7 +1,4 @@
-import { requestJson } from "./http";
-import { API_BASE_URL, API_PREFIX } from "./config";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { getAuthToken } from "../auth/tokenStore";
+import { requestFormData, requestJson } from "./http";
 
 export interface PaymentPayload {
   party_id: number;
@@ -77,9 +74,6 @@ export interface PaymentSettings {
  * Submit a payment collection record (supports multipart for photo upload)
  */
 export async function submitPayment(payload: PaymentPayload): Promise<any> {
-  const token = await getAuthToken();
-  const url = `${API_BASE_URL}${API_PREFIX}/payments/collect`;
-
   const formData = new FormData();
   formData.append("party_id", String(payload.party_id));
   formData.append("amount", String(payload.amount));
@@ -118,31 +112,45 @@ export async function submitPayment(payload: PaymentPayload): Promise<any> {
     } as any);
   }
 
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-    body: formData,
-  });
-
-  const resJson = await response.json();
-  if (!response.ok) {
-    throw new Error(resJson.message || "Failed to submit payment");
-  }
-
-  return resJson;
+  return requestFormData<any>("/payments/collect", formData);
 }
 
 /**
  * Get field rep's own collections
  */
-export async function getMyCollections(status?: string, partyId?: number): Promise<{ success: boolean; data: PaymentRecord[] }> {
-  let url = "/payments/my-collections?";
-  if (status && status !== "all") url += `status=${status}&`;
-  if (partyId) url += `party_id=${partyId}&`;
-  return requestJson(url);
+export interface GetMyCollectionsParams {
+  status?: string;
+  partyId?: number;
+  page?: number;
+  per_page?: number;
+  search?: string;
+}
+
+export async function getMyCollections(
+  statusOrParams?: string | GetMyCollectionsParams,
+  partyId?: number,
+): Promise<{
+  success: boolean;
+  data: PaymentRecord[];
+  current_page?: number;
+  last_page?: number;
+  total?: number;
+  has_more?: boolean;
+}> {
+  const params: GetMyCollectionsParams =
+    typeof statusOrParams === "object" && statusOrParams !== null
+      ? statusOrParams
+      : { status: statusOrParams, partyId };
+
+  const query = new URLSearchParams();
+  if (params.status && params.status !== "all") query.append("status", params.status);
+  if (params.partyId) query.append("party_id", String(params.partyId));
+  if (params.page !== undefined) query.append("page", String(params.page));
+  if (params.per_page !== undefined) query.append("per_page", String(params.per_page));
+  if (params.search && params.search.trim()) query.append("search", params.search.trim());
+
+  const qs = query.toString();
+  return requestJson(qs ? `/payments/my-collections?${qs}` : "/payments/my-collections");
 }
 
 /**

@@ -198,6 +198,19 @@ class PartyController extends Controller
 
         DB::beginTransaction();
         try {
+            // ✅ DUPLICATE MOBILE NUMBER VALIDATION
+            $existingParty = Customer::where('mobile', $request->mobile)
+                ->where('is_active', true)
+                ->first();
+
+            if ($existingParty) {
+                DB::rollBack();
+                return response()->json([
+                    'success' => false,
+                    'message' => "Mobile number {$request->mobile} is already registered for party: {$existingParty->name}",
+                ], 409);
+            }
+
             $party = Customer::create([
                 'name'            => $request->name,
                 'mobile'          => $request->mobile,

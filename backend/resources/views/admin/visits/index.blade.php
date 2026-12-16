@@ -15,12 +15,17 @@
     status: '{{ request('status') }}',
     search: '{{ request('search') }}',
     loading: false,
-    records: {{ Js::from($visits->map(function($visit) {
+    records: {{ Js::from($visits->map(function($visit) use ($visitCounts) {
         $isFarmer = $visit->isFarmerVisit();
         $destLat = $isFarmer ? $visit->farmer?->latitude : $visit->party?->latitude;
         $destLng = $isFarmer ? $visit->farmer?->longitude : $visit->party?->longitude;
         $destName = $isFarmer ? ($visit->farmer?->name ?? 'Unknown Farmer') : ($visit->party?->name ?? '—');
         $destCode = $isFarmer ? ($visit->farmer?->farmer_code ?? '') : ($visit->party?->party_code ?? $visit->party?->code ?? '');
+        
+        $entityId = $isFarmer ? $visit->farmer_id : $visit->party_id;
+        $entityType = $isFarmer ? 'farmer' : 'party';
+        $key = "{$entityType}_{$entityId}";
+        $totalVisits = $visitCounts[$key] ?? 0;
 
         $distance = '—';
         if ($visit->check_in_lat && $visit->check_in_lng && $destLat && $destLng) {
@@ -42,6 +47,7 @@
             'entity_code'    => $destCode,
             'party_lat'      => $destLat,
             'party_lng'      => $destLng,
+            'total_visits'   => $totalVisits,
             'user_name'      => $visit->user?->name ?? 'Unknown',
             'check_in_time'  => $visit->check_in_time ? $visit->check_in_time->format('d M Y, h:i A') : 'Pending',
             'check_in_lat'   => $visit->check_in_lat,
@@ -279,6 +285,12 @@
                                     </span>
                                 </template>
                                 <span class="font-semibold text-ink-900" x-text="visit.entity_name || visit.party_name"></span>
+                                <template x-if="visit.total_visits > 0">
+                                    <span class="inline-flex items-center justify-center w-6 h-6 rounded-full text-[10px] font-bold bg-brand-600 text-white shadow-sm border-2 border-white" 
+                                          :title="`Total visits: ${visit.total_visits}`"
+                                          x-text="visit.total_visits">
+                                    </span>
+                                </template>
                             </div>
                             <template x-if="visit.entity_code || visit.party_code">
                                 <div class="text-xs text-ink-400 font-mono mt-0.5" x-text="visit.entity_code || visit.party_code"></div>

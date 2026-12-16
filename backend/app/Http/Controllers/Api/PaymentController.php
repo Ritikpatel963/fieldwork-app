@@ -127,7 +127,7 @@ class PaymentController extends Controller
 
         // 5. Notify all Admin / Finance / Accountant users
         try {
-            $recipients = User::role(['Admin', 'Super Admin', 'Finance'])->get();
+            $recipients = User::role(['Admin', 'Super Admin', 'Finance'])->get(['id', 'name']);
             if ($recipients->isNotEmpty()) {
                 Notification::send($recipients, new PaymentRecordedNotification($payment));
             }
@@ -169,6 +169,17 @@ class PaymentController extends Controller
 
         if ($request->filled('to_date')) {
             $query->whereDate('collection_datetime', '<=', $request->to_date);
+        }
+
+        if ($request->filled('search')) {
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('receipt_no', 'LIKE', "%{$search}%")
+                  ->orWhere('reference_number', 'LIKE', "%{$search}%")
+                  ->orWhereHas('party', function ($pq) use ($search) {
+                      $pq->where('name', 'LIKE', "%{$search}%");
+                  });
+            });
         }
 
         if ($request->has('page') || $request->has('per_page')) {
@@ -373,6 +384,17 @@ class PaymentController extends Controller
 
         if ($request->filled('to_date')) {
             $query->whereDate('collection_datetime', '<=', $request->to_date);
+        }
+
+        if ($request->filled('search')) {
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('receipt_no', 'LIKE', "%{$search}%")
+                  ->orWhere('reference_number', 'LIKE', "%{$search}%")
+                  ->orWhereHas('party', function ($pq) use ($search) {
+                      $pq->where('name', 'LIKE', "%{$search}%");
+                  });
+            });
         }
 
         if ($request->filled('search')) {

@@ -2,7 +2,7 @@ import { MaterialCommunityIcons, MaterialIcons } from "@expo/vector-icons";
 import { useNavigation, useRoute, useFocusEffect } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -41,40 +41,99 @@ export default function OrderListScreen() {
   const partyName = route.params?.partyName;
 
   const [orders, setOrders] = useState<any[]>([]);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [totalOrders, setTotalOrders] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
-  const fetchOrders = useCallback(async (isRefresh = false) => {
-    if (!isRefresh) setLoading(true);
-    try {
-      const res = await getOrders(partyId);
-      if (res && res.data) {
-        setOrders(res.data);
+  const reqIdRef = useRef(0);
+  const isInitialMountRef = useRef(true);
+  const queryRef = useRef(searchQuery);
+  queryRef.current = searchQuery;
+  const statusRef = useRef(statusFilter);
+  statusRef.current = statusFilter;
+
+  const fetchOrders = useCallback(
+    async (
+      pageToLoad = 1,
+      search = "",
+      status = "all",
+      isRefresh = false,
+    ) => {
+      const reqId = ++reqIdRef.current;
+      if (pageToLoad === 1) {
+        if (!isRefresh) setLoading(true);
+      } else {
+        setLoadingMore(true);
       }
-    } catch (err) {
-      console.warn("Failed to fetch orders", err);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [partyId]);
+      try {
+        const res = await getOrders({
+          partyId,
+          page: pageToLoad,
+          per_page: 20,
+          search: search.trim() || undefined,
+          status: status !== "all" ? status : undefined,
+        });
+        if (reqId !== reqIdRef.current) return;
+        if (res && res.data) {
+          setOrders((prev) =>
+            pageToLoad === 1 ? res.data : [...prev, ...res.data],
+          );
+          setPage(res.current_page ?? pageToLoad);
+          setHasMore(Boolean(res.has_more));
+          setTotalOrders(res.total ?? res.data.length);
+        }
+      } catch (err) {
+        console.warn("Failed to fetch orders", err);
+      } finally {
+        if (reqId === reqIdRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [partyId],
+  );
+
+  useEffect(() => {
+    fetchOrders(1, "", "all");
+    isInitialMountRef.current = false;
+  }, [fetchOrders]);
+
+  useEffect(() => {
+    if (isInitialMountRef.current) return;
+    const timer = setTimeout(() => {
+      fetchOrders(1, searchQuery, statusFilter);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchQuery, statusFilter, fetchOrders]);
 
   useFocusEffect(
     useCallback(() => {
-      fetchOrders();
-    }, [fetchOrders])
+      if (isInitialMountRef.current) return;
+      fetchOrders(1, queryRef.current, statusRef.current, true);
+    }, [fetchOrders]),
   );
 
   const onRefresh = () => {
     setRefreshing(true);
-    fetchOrders(true);
+    fetchOrders(1, searchQuery, statusFilter, true);
+  };
+
+  const handleLoadMore = () => {
+    if (!loading && !loadingMore && hasMore) {
+      fetchOrders(page + 1, searchQuery, statusFilter);
+    }
   };
 
   const counts = useMemo(() => {
     return {
-      all: orders.length,
+      all: statusFilter === "all" ? totalOrders : orders.length,
       pending: orders.filter((o) => (o.status || "pending").toLowerCase() === "pending").length,
       completed: orders.filter((o) => {
         const s = (o.status || "").toLowerCase();
@@ -85,34 +144,15 @@ export default function OrderListScreen() {
         return s === "cancelled" || s === "rejected";
       }).length,
     };
-  }, [orders]);
+  }, [orders, statusFilter, totalOrders]);
 
-  const filteredOrders = useMemo(() => {
-    return orders.filter((order) => {
-      const matchesSearch =
-        !searchQuery.trim() ||
-        (order.order_no && order.order_no.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (order.party?.name && order.party.name.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (partyName && partyName.toLowerCase().includes(searchQuery.toLowerCase()));
-
-      const s = (order.status || "pending").toLowerCase();
-      const matchesStatus =
-        statusFilter === "all" ||
-        (statusFilter === "completed"
-          ? s === "completed" || s === "approved"
-          : statusFilter === "cancelled"
-          ? s === "cancelled" || s === "rejected"
-          : s === statusFilter.toLowerCase());
-
-      return matchesSearch && matchesStatus;
-    }).sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
-  }, [orders, searchQuery, statusFilter, partyName]);
+  const filteredOrders = orders;
 
   const totalAmount = useMemo(() => {
     return filteredOrders.reduce((sum, order) => sum + (Number(order.total_amount) || 0), 0);
   }, [filteredOrders]);
 
-  const renderOrderItem = ({ item }: { item: any }) => {
+  const renderOrderItem = useCallback(({ item }: { item: any }) => {
     const status = (item.status || "pending").toLowerCase();
     const isCompleted = status === "completed" || status === "approved";
     const isCancelled = status === "cancelled" || status === "rejected";
@@ -220,7 +260,7 @@ export default function OrderListScreen() {
         </View>
       </TouchableOpacity>
     );
-  };
+  }, [navigation, partyName]);
 
   return (
     <View style={styles.container}>
@@ -300,7 +340,7 @@ export default function OrderListScreen() {
         {/* Stats banner */}
         <View style={styles.statsCard}>
           <View style={styles.statsCol}>
-            <Text style={styles.statsNumber}>{filteredOrders.length}</Text>
+            <Text style={styles.statsNumber}>{totalOrders}</Text>
             <Text style={styles.statsLabel}>Total Orders</Text>
           </View>
           <View style={styles.statsDivider} />
@@ -324,6 +364,18 @@ export default function OrderListScreen() {
           keyExtractor={(item, index) => item.id?.toString() || index.toString()}
           renderItem={renderOrderItem}
           contentContainerStyle={styles.listContent}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={5}
+          onEndReached={handleLoadMore}
+          onEndReachedThreshold={0.4}
+          ListFooterComponent={
+            loadingMore ? (
+              <View style={{ paddingVertical: 14, alignItems: "center" }}>
+                <ActivityIndicator size="small" color="#7367F0" />
+              </View>
+            ) : null
+          }
           refreshControl={
             <RefreshControl
               refreshing={refreshing}

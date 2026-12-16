@@ -1,4 +1,4 @@
-import { requestJson } from "./http";
+import { requestFormData, requestJson } from "./http";
 
 export interface ExpenseCategory {
   id: number;
@@ -139,9 +139,6 @@ export const getExpenseCategories = async (): Promise<ExpenseCategoriesResponse>
   return await requestJson<ExpenseCategoriesResponse>('/expenses/categories');
 };
 
-import { API_BASE_URL, API_PREFIX } from "./config";
-import { getAuthToken } from "../auth/tokenStore";
-
 export const submitExpense = async (
   categoryId: number,
   amount: string,
@@ -149,7 +146,6 @@ export const submitExpense = async (
   items?: ExpenseItemInput[],
   date?: string
 ): Promise<any> => {
-  const token = await getAuthToken();
   const form = new FormData();
   form.append("category_id", categoryId.toString());
   form.append("amount", amount);
@@ -172,21 +168,7 @@ export const submitExpense = async (
     } as any);
   }
 
-  const res = await fetch(`${API_BASE_URL}${API_PREFIX}/expenses`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
-    },
-    body: form,
-  });
-
-  if (!res.ok) {
-    const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.message || "Failed to submit expense.");
-  }
-  
-  return await res.json();
+  return requestFormData<any>("/expenses", form);
 };
 
 export const updateExpense = async (
@@ -197,7 +179,6 @@ export const updateExpense = async (
   items?: ExpenseItemInput[],
   date?: string
 ): Promise<any> => {
-  const token = await getAuthToken();
   const form = new FormData();
   form.append("category_id", categoryId.toString());
   form.append("amount", amount);
@@ -220,19 +201,5 @@ export const updateExpense = async (
     } as any);
   }
 
-  const res = await fetch(`${API_BASE_URL}${API_PREFIX}/expenses/${id}`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
-    },
-    body: form,
-  });
-
-  if (!res.ok) {
-    const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.message || "Failed to update expense.");
-  }
-  
-  return await res.json();
+  return requestFormData<any>(`/expenses/${id}`, form);
 };

@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useMemo, useRef } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -42,7 +42,10 @@ export default function ReportScreen() {
   const insets = useSafeAreaInsets();
 
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [page, setPage] = useState(1);
+  const [hasMoreVisits, setHasMoreVisits] = useState(false);
   const [period, setPeriod] = useState<ReportPeriod>("today");
   const [selectedUserId, setSelectedUserId] = useState<number | "all">("all");
   const [customStartDate, setCustomStartDate] = useState<string>("");
@@ -57,27 +60,54 @@ export default function ReportScreen() {
 
   // Data
   const [reportData, setReportData] = useState<ReportSummaryResponse | null>(null);
+  const reqIdRef = useRef(0);
+  const hasLoadedOnceRef = useRef(false);
 
-  const loadReport = useCallback(async () => {
+  const loadReport = useCallback(async (pageToLoad = 1, isRefresh = false) => {
+    const reqId = ++reqIdRef.current;
+    if (pageToLoad === 1) {
+      if (!isRefresh && !hasLoadedOnceRef.current) setLoading(true);
+    } else {
+      setLoadingMore(true);
+    }
     try {
       const data = await fetchReportSummary({
         period,
         user_id: selectedUserId,
         start_date: period === "custom" ? customStartDate : undefined,
         end_date: period === "custom" ? customEndDate : undefined,
+        page: pageToLoad,
+        per_page: 20,
       });
-      setReportData(data);
+      if (reqId !== reqIdRef.current) return;
+      setReportData((prev) => {
+        if (pageToLoad > 1 && prev) {
+          const prevActivities = prev.activities ?? (prev.breakdown as RecentActivityItem[]) ?? [];
+          const nextActivities = data.activities ?? (data.breakdown as RecentActivityItem[]) ?? [];
+          return {
+            ...data,
+            activities: [...prevActivities, ...nextActivities],
+          };
+        }
+        return data;
+      });
+      setPage(data.pagination?.current_page ?? pageToLoad);
+      setHasMoreVisits(Boolean(data.pagination?.has_more));
+      hasLoadedOnceRef.current = true;
     } catch (err) {
       console.log("[ReportScreen] load error:", err);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+        setLoadingMore(false);
+        setRefreshing(false);
+      }
     }
   }, [period, selectedUserId, customStartDate, customEndDate]);
 
   useFocusEffect(
     useCallback(() => {
-      loadReport();
+      loadReport(1, hasLoadedOnceRef.current);
     }, [loadReport])
   );
 
@@ -102,6 +132,558 @@ export default function ReportScreen() {
   const kpis = reportData?.kpis;
   const isManagerOrVP = reportData && (reportData.scope === "team" || reportData.scope === "all");
 
+  const isTeamTab = Boolean(reportData?.is_multi_user && activeTab === "team");
+
+  const allVisitItems = useMemo<RecentActivityItem[]>(() => {
+    return (
+      reportData?.activities ??
+      (!reportData?.is_multi_user ? ((reportData?.breakdown as RecentActivityItem[]) ?? []) : [])
+    );
+  }, [reportData]);
+
+  const totalPartyVisits = useMemo(
+    () => allVisitItems.filter((i) => i.visit_type === "party" || !i.visit_type).length,
+    [allVisitItems],
+  );
+  const totalFarmerVisits = useMemo(
+    () => allVisitItems.filter((i) => i.visit_type === "farmer").length,
+    [allVisitItems],
+  );
+
+  const filteredVisitItems = useMemo(() => {
+    return allVisitItems.filter((i) => {
+      if (visitTypeFilter === "farmer") return i.visit_type === "farmer";
+      if (visitTypeFilter === "party") return i.visit_type !== "farmer";
+      return true;
+    });
+  }, [allVisitItems, visitTypeFilter]);
+
+  const teamItems = useMemo<TeamMemberBreakdown[]>(() => {
+    if (!reportData?.is_multi_user) return [];
+    return (reportData.breakdown as TeamMemberBreakdown[]) ?? [];
+  }, [reportData]);
+
+  type ListRow =
+    | { _kind: "team"; item: TeamMemberBreakdown }
+    | { _kind: "visit"; item: RecentActivityItem };
+
+  const flatListData = useMemo<ListRow[]>(() => {
+    if (loading) return [];
+    if (isTeamTab) {
+      return teamItems.map((item) => ({ _kind: "team", item }));
+    }
+    return filteredVisitItems.map((item) => ({ _kind: "visit", item }));
+  }, [loading, isTeamTab, teamItems, filteredVisitItems]);
+
+  const renderReportRow = useCallback(
+    ({ item: row }: { item: ListRow }) => {
+      if (row._kind === "team") {
+        const emp = row.item;
+        return (
+          <TouchableOpacity
+            style={styles.empCard}
+            activeOpacity={0.85}
+            onPress={() => {
+              setSelectedUserId(emp.user_id);
+              setActiveTab("visits");
+            }}
+          >
+            <View style={styles.empCardHeader}>
+              <View style={styles.empAvatar}>
+                <Text style={styles.empAvatarText}>
+                  {emp.name.substring(0, 2).toUpperCase()}
+                </Text>
+              </View>
+
+              <View style={styles.empInfo}>
+                <Text style={styles.empName} numberOfLines={1}>
+                  {emp.name}
+                </Text>
+                <Text style={styles.empPosition} numberOfLines={1}>
+                  {emp.position || "Field Worker"}
+                  {emp.employee_id ? ` • ${emp.employee_id}` : ""}
+                </Text>
+              </View>
+
+              <View
+                style={[
+                  styles.statusPill,
+                  emp.day_status === "Working" && styles.statusWorking,
+                  emp.day_status === "Completed" && styles.statusCompleted,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.statusDot,
+                    emp.day_status === "Working" && { backgroundColor: "#2563EB" },
+                    emp.day_status === "Completed" && { backgroundColor: "#059669" },
+                    emp.day_status === "Not Started" && { backgroundColor: "#94A3B8" },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.statusPillText,
+                    emp.day_status === "Working" && styles.statusWorkingText,
+                    emp.day_status === "Completed" && styles.statusCompletedText,
+                  ]}
+                >
+                  {emp.day_status}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.empMetricsRow}>
+              <View style={styles.empMetricCol}>
+                <View style={styles.empMetricHeader}>
+                  <MaterialCommunityIcons name="map-marker-check-outline" size={15} color="#3B82F6" />
+                  <Text style={styles.empMetricLabel}>Visits</Text>
+                </View>
+                <Text style={styles.empMetricVal}>{emp.visits_count}</Text>
+              </View>
+
+              <View style={styles.empMetricDivider} />
+
+              <View style={styles.empMetricCol}>
+                <View style={styles.empMetricHeader}>
+                  <MaterialCommunityIcons name="receipt-text-outline" size={15} color="#EA580C" />
+                  <Text style={styles.empMetricLabel}>Expenses</Text>
+                </View>
+                <Text style={styles.empMetricVal}>₹ {(emp.expenses_total || 0).toLocaleString("en-IN")}</Text>
+              </View>
+            </View>
+
+            <View style={styles.empCardFooter}>
+              <Text style={styles.empCardFooterText}>View Worker's Visits</Text>
+              <MaterialIcons name="chevron-right" size={16} color={PURPLE} />
+            </View>
+          </TouchableOpacity>
+        );
+      }
+
+      const act = row.item;
+      const isFarmer = act.visit_type === "farmer";
+      return (
+        <View style={styles.visitCard}>
+          <View style={styles.visitHeaderRow}>
+            <View style={[styles.visitIconWrap, isFarmer && { backgroundColor: "#ECFDF5" }]}>
+              <MaterialCommunityIcons
+                name={isFarmer ? "tractor" : "storefront-outline"}
+                size={20}
+                color={isFarmer ? "#059669" : PURPLE}
+              />
+            </View>
+            <View style={styles.visitPartyInfo}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexWrap: "wrap", marginBottom: 3 }}>
+                <View style={isFarmer ? styles.farmerVisitBadge : styles.shopVisitBadge}>
+                  <MaterialCommunityIcons
+                    name={isFarmer ? "tractor" : "storefront-outline"}
+                    size={10}
+                    color={isFarmer ? "#059669" : PURPLE}
+                  />
+                  <Text style={isFarmer ? styles.farmerVisitBadgeText : styles.shopVisitBadgeText}>
+                    {isFarmer ? "Farmer" : "Shop / Dealer"}
+                  </Text>
+                </View>
+                {act.entity_code ? (
+                  <View style={styles.entityCodeBadge}>
+                    <Text style={styles.entityCodeBadgeText}>{act.entity_code}</Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text style={styles.visitPartyName} numberOfLines={1}>
+                {act.entity_name || act.party_name || act.title}
+              </Text>
+              {(act.entity_location || act.party_city) ? (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 3, marginTop: 1 }}>
+                  <MaterialIcons name="place" size={12} color="#6B7280" />
+                  <Text style={styles.visitPartyCity}>{act.entity_location || act.party_city}</Text>
+                </View>
+              ) : null}
+            </View>
+            <View
+              style={[
+                styles.activityBadge,
+                act.is_success ? styles.badgeSuccess : styles.badgePending,
+              ]}
+            >
+              <MaterialCommunityIcons
+                name={act.is_success ? "check-circle" : "clock-outline"}
+                size={13}
+                color={act.is_success ? "#059669" : "#D97706"}
+              />
+              <Text
+                style={[
+                  styles.activityBadgeText,
+                  act.is_success ? styles.badgeSuccessText : styles.badgePendingText,
+                ]}
+              >
+                {act.status}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.visitMetaGrid}>
+            {act.user_name ? (
+              <View style={styles.visitMetaItem}>
+                <MaterialCommunityIcons name="account" size={13} color="#64748B" />
+                <Text style={styles.visitMetaText} numberOfLines={1}>
+                  {act.user_name}
+                </Text>
+              </View>
+            ) : null}
+
+            <View style={styles.visitMetaItem}>
+              <MaterialCommunityIcons name="calendar-clock" size={13} color="#64748B" />
+              <Text style={styles.visitMetaText}>
+                {act.date} • In: {act.time}
+                {act.check_out_time ? ` • Out: ${act.check_out_time}` : ""}
+              </Text>
+            </View>
+
+            {act.purpose ? (
+              <View style={styles.visitMetaItem}>
+                <MaterialCommunityIcons name="target" size={13} color="#64748B" />
+                <Text style={styles.visitMetaText} numberOfLines={1}>
+                  {act.purpose}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
+          <View style={styles.notesContainer}>
+            <View style={styles.notesHeader}>
+              <MaterialCommunityIcons name="comment-text-outline" size={13} color={PURPLE} />
+              <Text style={styles.notesLabel}>Sale / Visit Notes</Text>
+            </View>
+            {act.notes && act.notes.trim() ? (
+              <Text style={styles.notesContent}>{act.notes.trim()}</Text>
+            ) : (
+              <Text style={styles.notesPlaceholder}>— No notes recorded for this visit —</Text>
+            )}
+          </View>
+
+          {act.check_in_photo ? (
+            <View style={styles.photoRow}>
+              <TouchableOpacity
+                style={styles.photoBtn}
+                activeOpacity={0.8}
+                onPress={() => setPreviewPhoto(act.check_in_photo!)}
+              >
+                <CachedImage
+                  source={{ uri: act.check_in_photo }}
+                  style={styles.photoThumbnail}
+                />
+                <View style={styles.photoBadge}>
+                  <MaterialCommunityIcons name="camera" size={11} color="#fff" />
+                  <Text style={styles.photoBadgeText}>Check-in Photo</Text>
+                </View>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+        </View>
+      );
+    },
+    [],
+  );
+
+  const reportHeader = (
+    <View>
+      {/* ── Period Selector Pills ── */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.periodPillsWrap}
+      >
+        {PERIODS.map((item) => {
+          const active = period === item.key;
+          return (
+            <TouchableOpacity
+              key={item.key}
+              style={[styles.periodChip, active && styles.periodChipActive]}
+              onPress={() => handlePeriodSelect(item.key)}
+              activeOpacity={0.8}
+            >
+              <MaterialIcons
+                name={item.icon}
+                size={16}
+                color={active ? "#FFFFFF" : "#64748B"}
+              />
+              <Text style={[styles.periodChipText, active && styles.periodChipTextActive]}>
+                {item.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+
+      {/* ── Custom Date Pickers (if period === 'custom') ── */}
+      {period === "custom" && (
+        <View style={styles.customDateBox}>
+          <TouchableOpacity
+            style={styles.datePickerBtn}
+            onPress={() => setDatePickerType("start")}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.datePickerLabel}>From Date</Text>
+            <View style={styles.datePickerRow}>
+              <MaterialIcons name="calendar-today" size={16} color={PURPLE} />
+              <Text style={styles.datePickerVal}>{customStartDate || "Select"}</Text>
+            </View>
+          </TouchableOpacity>
+
+          <MaterialIcons name="arrow-forward" size={18} color="#94A3B8" />
+
+          <TouchableOpacity
+            style={styles.datePickerBtn}
+            onPress={() => setDatePickerType("end")}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.datePickerLabel}>To Date</Text>
+            <View style={styles.datePickerRow}>
+              <MaterialIcons name="event" size={16} color={PURPLE} />
+              <Text style={styles.datePickerVal}>{customEndDate || "Select"}</Text>
+            </View>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* ── Scope / Team Selector for Managers / VPs ── */}
+      {isManagerOrVP && (
+        <View style={styles.teamCard}>
+          <View style={styles.teamHeaderRow}>
+            <View style={styles.teamBadge}>
+              <MaterialCommunityIcons
+                name={reportData.scope === "all" ? "shield-crown" : "account-group"}
+                size={16}
+                color={PURPLE}
+              />
+              <Text style={styles.teamBadgeText}>
+                {reportData.scope === "all" ? "Company-wide Scope" : "Team Scope"}
+              </Text>
+            </View>
+            <Text style={styles.teamCountText}>
+              {reportData.team_members.length} Subordinates
+            </Text>
+          </View>
+
+          <TouchableOpacity
+            style={styles.dropdownBtn}
+            onPress={() => setShowTeamModal(true)}
+            activeOpacity={0.85}
+          >
+            <MaterialIcons name="person-pin" size={22} color={PURPLE} />
+            <Text style={styles.dropdownBtnText} numberOfLines={1}>
+              {selectedMemberName}
+            </Text>
+            <MaterialIcons name="keyboard-arrow-down" size={22} color="#64748B" />
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* ── Selected Period Label ── */}
+      <View style={styles.metaRow}>
+        <Text style={styles.metaLabel}>Reporting Window:</Text>
+        <View style={styles.periodBadge}>
+          <MaterialIcons name="access-time" size={14} color="#1E1B4B" />
+          <Text style={styles.periodBadgeText}>
+            {reportData?.period_label || "Loading..."}
+          </Text>
+        </View>
+      </View>
+
+      {loading ? (
+        <View style={styles.loaderWrap}>
+          <ActivityIndicator size="large" color={PURPLE} />
+          <Text style={styles.loaderText}>Calculating metrics...</Text>
+        </View>
+      ) : (
+        <>
+          {/* ── KPI Grid ── */}
+          <View style={styles.kpiGrid}>
+            <View style={[styles.kpiCard, { borderLeftColor: "#3B82F6" }]}>
+              <View style={[styles.kpiIconWrap, { backgroundColor: "#DBEAFE" }]}>
+                <MaterialCommunityIcons name="map-marker-check" size={22} color="#3B82F6" />
+              </View>
+              <Text style={styles.kpiNumber}>{kpis?.visits_count ?? 0}</Text>
+              <Text style={styles.kpiTitle}>Visits Completed</Text>
+
+              <View style={styles.kpiVisitBreakdownWrap}>
+                <View style={styles.kpiVisitBreakdownItem}>
+                  <MaterialCommunityIcons name="storefront-outline" size={12} color="#6366F1" />
+                  <Text style={styles.kpiVisitBreakdownText}>
+                    Shop: <Text style={{ fontWeight: "800", color: "#4338CA" }}>{kpis?.party_visits_count ?? 0}</Text>
+                  </Text>
+                </View>
+                <View style={styles.kpiVisitBreakdownItem}>
+                  <MaterialCommunityIcons name="tractor" size={12} color="#059669" />
+                  <Text style={styles.kpiVisitBreakdownText}>
+                    Farmer: <Text style={{ fontWeight: "800", color: "#065F46" }}>{kpis?.farmer_visits_count ?? 0}</Text>
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={styles.kpiSub}>
+                {kpis?.completed_visits_count ?? 0} full check-outs
+              </Text>
+            </View>
+
+            <View style={[styles.kpiCard, { borderLeftColor: "#EF4444" }]}>
+              <View style={[styles.kpiIconWrap, { backgroundColor: "#FEE2E2" }]}>
+                <MaterialCommunityIcons name="receipt-text-outline" size={22} color="#EF4444" />
+              </View>
+              <Text style={styles.kpiNumber}>
+                ₹ {Number(kpis?.expenses_total || 0).toLocaleString("en-IN")}
+              </Text>
+              <Text style={styles.kpiTitle}>Total Expenses</Text>
+              <Text style={styles.kpiSub}>
+                ₹ {Number(kpis?.approved_expenses_total || 0).toLocaleString("en-IN")} approved
+              </Text>
+            </View>
+
+            <View style={[styles.kpiCardFull, { borderLeftColor: "#F59E0B" }]}>
+              <View style={styles.kpiFullRow}>
+                <View style={[styles.kpiIconWrap, { backgroundColor: "#FEF3C7", marginBottom: 0 }]}>
+                  <MaterialCommunityIcons name="car-speed-limiter" size={22} color="#F59E0B" />
+                </View>
+                <View style={{ flex: 1, marginLeft: 12 }}>
+                  <Text style={styles.kpiNumber}>{kpis?.km_traveled ?? 0} KM</Text>
+                  <Text style={styles.kpiTitle}>Distance Traveled</Text>
+                </View>
+                <View style={styles.kpiFullSubBadge}>
+                  <MaterialCommunityIcons name="calendar-check" size={14} color="#B45309" />
+                  <Text style={styles.kpiFullSubText}>
+                    {isManagerOrVP && selectedUserId === "all"
+                      ? `${kpis?.active_fieldworkers ?? 0} active today`
+                      : `${kpis?.working_days ?? 0} active days`}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          </View>
+
+          {/* ── Breakdown / Visits Section Header ── */}
+          <View style={styles.sectionCard}>
+            {reportData?.is_multi_user ? (
+              <View style={styles.tabSwitcher}>
+                <TouchableOpacity
+                  style={[styles.tabBtn, activeTab === "visits" && styles.tabBtnActive]}
+                  activeOpacity={0.8}
+                  onPress={() => setActiveTab("visits")}
+                >
+                  <MaterialCommunityIcons
+                    name="history"
+                    size={16}
+                    color={activeTab === "visits" ? PURPLE : "#64748B"}
+                  />
+                  <Text
+                    style={[
+                      styles.tabBtnText,
+                      activeTab === "visits" && styles.tabBtnTextActive,
+                    ]}
+                  >
+                    Visits & Activity ({allVisitItems.length})
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.tabBtn, activeTab === "team" && styles.tabBtnActive]}
+                  activeOpacity={0.8}
+                  onPress={() => setActiveTab("team")}
+                >
+                  <MaterialCommunityIcons
+                    name="account-group-outline"
+                    size={16}
+                    color={activeTab === "team" ? PURPLE : "#64748B"}
+                  />
+                  <Text
+                    style={[
+                      styles.tabBtnText,
+                      activeTab === "team" && styles.tabBtnTextActive,
+                    ]}
+                  >
+                    Team Summary ({teamItems.length})
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View style={styles.sectionHeaderRow}>
+                <MaterialCommunityIcons name="history" size={20} color={PURPLE} />
+                <Text style={styles.sectionTitle}>
+                  Activity & Visits History ({allVisitItems.length})
+                </Text>
+              </View>
+            )}
+
+            {!isTeamTab && allVisitItems.length > 0 && (
+              <View style={styles.visitFilterTabsRow}>
+                <TouchableOpacity
+                  style={[
+                    styles.visitFilterTab,
+                    visitTypeFilter === "all" && styles.visitFilterTabActive,
+                  ]}
+                  onPress={() => setVisitTypeFilter("all")}
+                >
+                  <Text
+                    style={[
+                      styles.visitFilterTabText,
+                      visitTypeFilter === "all" && styles.visitFilterTabTextActive,
+                    ]}
+                  >
+                    All ({allVisitItems.length})
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.visitFilterTab,
+                    visitTypeFilter === "party" && styles.visitFilterTabActive,
+                  ]}
+                  onPress={() => setVisitTypeFilter("party")}
+                >
+                  <MaterialCommunityIcons
+                    name="storefront-outline"
+                    size={13}
+                    color={visitTypeFilter === "party" ? "#FFFFFF" : PURPLE}
+                  />
+                  <Text
+                    style={[
+                      styles.visitFilterTabText,
+                      visitTypeFilter === "party" && styles.visitFilterTabTextActive,
+                    ]}
+                  >
+                    Shop ({totalPartyVisits})
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.visitFilterTab,
+                    visitTypeFilter === "farmer" && styles.visitFilterTabActive,
+                  ]}
+                  onPress={() => setVisitTypeFilter("farmer")}
+                >
+                  <MaterialCommunityIcons
+                    name="tractor"
+                    size={13}
+                    color={visitTypeFilter === "farmer" ? "#FFFFFF" : "#059669"}
+                  />
+                  <Text
+                    style={[
+                      styles.visitFilterTabText,
+                      visitTypeFilter === "farmer" && styles.visitFilterTabTextActive,
+                    ]}
+                  >
+                    Farmer ({totalFarmerVisits})
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        </>
+      )}
+    </View>
+  );
+
   return (
     <View style={styles.container}>
       {/* ── Seamless Header ── */}
@@ -111,595 +693,74 @@ export default function ReportScreen() {
         bgColor={PURPLE}
       />
 
-      <ScrollView
+      <FlatList
+        data={flatListData}
+        keyExtractor={(row) =>
+          row._kind === "team" ? `team_${row.item.user_id}` : `visit_${row.item.id}`
+        }
+        renderItem={renderReportRow}
+        ListHeaderComponent={reportHeader}
+        ListEmptyComponent={
+          loading ? null : (
+            <View style={[styles.sectionCard, styles.emptyWrap]}>
+              <MaterialCommunityIcons
+                name={
+                  isTeamTab
+                    ? "chart-box-outline"
+                    : visitTypeFilter === "farmer"
+                      ? "tractor"
+                      : "storefront-outline"
+                }
+                size={44}
+                color="#CBD5E1"
+              />
+              <Text style={styles.emptyTitle}>
+                {isTeamTab
+                  ? "No records in this period"
+                  : allVisitItems.length === 0
+                    ? "No visits found in this period"
+                    : `No ${visitTypeFilter === "farmer" ? "farmer" : "shop"} visits in this filter`}
+              </Text>
+              <Text style={styles.emptySub}>
+                {isTeamTab
+                  ? "Try switching to another date filter like This Month or Yearly."
+                  : "Visits and consultation notes logged by workers will show up here."}
+              </Text>
+            </View>
+          )
+        }
+        ListFooterComponent={
+          loadingMore ? (
+            <View style={{ paddingVertical: 14, alignItems: "center" }}>
+              <ActivityIndicator size="small" color={PURPLE} />
+            </View>
+          ) : null
+        }
         contentContainerStyle={[
           styles.scrollContent,
           { paddingBottom: Math.max(insets.bottom, 14) + 20 },
         ]}
         showsVerticalScrollIndicator={false}
+        initialNumToRender={10}
+        maxToRenderPerBatch={10}
+        windowSize={5}
+        onEndReached={() => {
+          if (!isTeamTab && !loading && !loadingMore && hasMoreVisits) {
+            loadReport(page + 1);
+          }
+        }}
+        onEndReachedThreshold={0.4}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
-              loadReport();
+              loadReport(1, true);
             }}
             colors={[PURPLE]}
           />
         }
-      >
-        {/* ── Period Selector Pills ── */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.periodPillsWrap}
-        >
-          {PERIODS.map((item) => {
-            const active = period === item.key;
-            return (
-              <TouchableOpacity
-                key={item.key}
-                style={[styles.periodChip, active && styles.periodChipActive]}
-                onPress={() => handlePeriodSelect(item.key)}
-                activeOpacity={0.8}
-              >
-                <MaterialIcons
-                  name={item.icon}
-                  size={16}
-                  color={active ? "#FFFFFF" : "#64748B"}
-                />
-                <Text style={[styles.periodChipText, active && styles.periodChipTextActive]}>
-                  {item.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-
-        {/* ── Custom Date Pickers (if period === 'custom') ── */}
-        {period === "custom" && (
-          <View style={styles.customDateBox}>
-            <TouchableOpacity
-              style={styles.datePickerBtn}
-              onPress={() => setDatePickerType("start")}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.datePickerLabel}>From Date</Text>
-              <View style={styles.datePickerRow}>
-                <MaterialIcons name="calendar-today" size={16} color={PURPLE} />
-                <Text style={styles.datePickerVal}>{customStartDate || "Select"}</Text>
-              </View>
-            </TouchableOpacity>
-
-            <MaterialIcons name="arrow-forward" size={18} color="#94A3B8" />
-
-            <TouchableOpacity
-              style={styles.datePickerBtn}
-              onPress={() => setDatePickerType("end")}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.datePickerLabel}>To Date</Text>
-              <View style={styles.datePickerRow}>
-                <MaterialIcons name="event" size={16} color={PURPLE} />
-                <Text style={styles.datePickerVal}>{customEndDate || "Select"}</Text>
-              </View>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {/* ── Scope / Team Selector for Managers / VPs ── */}
-        {isManagerOrVP && (
-          <View style={styles.teamCard}>
-            <View style={styles.teamHeaderRow}>
-              <View style={styles.teamBadge}>
-                <MaterialCommunityIcons
-                  name={reportData.scope === "all" ? "shield-crown" : "account-group"}
-                  size={16}
-                  color={PURPLE}
-                />
-                <Text style={styles.teamBadgeText}>
-                  {reportData.scope === "all" ? "Company-wide Scope" : "Team Scope"}
-                </Text>
-              </View>
-              <Text style={styles.teamCountText}>
-                {reportData.team_members.length} Subordinates
-              </Text>
-            </View>
-
-            <TouchableOpacity
-              style={styles.dropdownBtn}
-              onPress={() => setShowTeamModal(true)}
-              activeOpacity={0.85}
-            >
-              <MaterialIcons name="person-pin" size={22} color={PURPLE} />
-              <Text style={styles.dropdownBtnText} numberOfLines={1}>
-                {selectedMemberName}
-              </Text>
-              <MaterialIcons name="keyboard-arrow-down" size={22} color="#64748B" />
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {/* ── Selected Period Label ── */}
-        <View style={styles.metaRow}>
-          <Text style={styles.metaLabel}>Reporting Window:</Text>
-          <View style={styles.periodBadge}>
-            <MaterialIcons name="access-time" size={14} color="#1E1B4B" />
-            <Text style={styles.periodBadgeText}>
-              {reportData?.period_label || "Loading..."}
-            </Text>
-          </View>
-        </View>
-
-        {loading ? (
-          <View style={styles.loaderWrap}>
-            <ActivityIndicator size="large" color={PURPLE} />
-            <Text style={styles.loaderText}>Calculating metrics...</Text>
-          </View>
-        ) : (
-          <>
-            {/* ── KPI Grid ── */}
-            <View style={styles.kpiGrid}>
-              {/* Card 1: Customer Visits */}
-              <View style={[styles.kpiCard, { borderLeftColor: "#3B82F6" }]}>
-                <View style={[styles.kpiIconWrap, { backgroundColor: "#DBEAFE" }]}>
-                  <MaterialCommunityIcons name="map-marker-check" size={22} color="#3B82F6" />
-                </View>
-                <Text style={styles.kpiNumber}>{kpis?.visits_count ?? 0}</Text>
-                <Text style={styles.kpiTitle}>Visits Completed</Text>
-                
-                {/* Farmer & Shop Breakdown */}
-                <View style={styles.kpiVisitBreakdownWrap}>
-                  <View style={styles.kpiVisitBreakdownItem}>
-                    <MaterialCommunityIcons name="storefront-outline" size={12} color="#6366F1" />
-                    <Text style={styles.kpiVisitBreakdownText}>
-                      Shop: <Text style={{ fontWeight: "800", color: "#4338CA" }}>{kpis?.party_visits_count ?? 0}</Text>
-                    </Text>
-                  </View>
-                  <View style={styles.kpiVisitBreakdownItem}>
-                    <MaterialCommunityIcons name="tractor" size={12} color="#059669" />
-                    <Text style={styles.kpiVisitBreakdownText}>
-                      Farmer: <Text style={{ fontWeight: "800", color: "#065F46" }}>{kpis?.farmer_visits_count ?? 0}</Text>
-                    </Text>
-                  </View>
-                </View>
-
-                <Text style={styles.kpiSub}>
-                  {kpis?.completed_visits_count ?? 0} full check-outs
-                </Text>
-              </View>
-
-              {/* Card 2: Expenses */}
-              <View style={[styles.kpiCard, { borderLeftColor: "#EF4444" }]}>
-                <View style={[styles.kpiIconWrap, { backgroundColor: "#FEE2E2" }]}>
-                  <MaterialCommunityIcons name="receipt-text-outline" size={22} color="#EF4444" />
-                </View>
-                <Text style={styles.kpiNumber}>
-                  ₹ {Number(kpis?.expenses_total || 0).toLocaleString("en-IN")}
-                </Text>
-                <Text style={styles.kpiTitle}>Total Expenses</Text>
-                <Text style={styles.kpiSub}>
-                  ₹ {Number(kpis?.approved_expenses_total || 0).toLocaleString("en-IN")} approved
-                </Text>
-              </View>
-
-              {/* Card 3: Distance & Attendance (Full Width) */}
-              <View style={[styles.kpiCardFull, { borderLeftColor: "#F59E0B" }]}>
-                <View style={styles.kpiFullRow}>
-                  <View style={[styles.kpiIconWrap, { backgroundColor: "#FEF3C7", marginBottom: 0 }]}>
-                    <MaterialCommunityIcons name="car-speed-limiter" size={22} color="#F59E0B" />
-                  </View>
-                  <View style={{ flex: 1, marginLeft: 12 }}>
-                    <Text style={styles.kpiNumber}>{kpis?.km_traveled ?? 0} KM</Text>
-                    <Text style={styles.kpiTitle}>Distance Traveled</Text>
-                  </View>
-                  <View style={styles.kpiFullSubBadge}>
-                    <MaterialCommunityIcons name="calendar-check" size={14} color="#B45309" />
-                    <Text style={styles.kpiFullSubText}>
-                      {isManagerOrVP && selectedUserId === "all"
-                        ? `${kpis?.active_fieldworkers ?? 0} active today`
-                        : `${kpis?.working_days ?? 0} active days`}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            </View>
-
-            {/* ── Breakdown / Visits Section ── */}
-            <View style={styles.sectionCard}>
-              {reportData?.is_multi_user ? (
-                // Multi-User Switcher Tabs
-                <View style={styles.tabSwitcher}>
-                  <TouchableOpacity
-                    style={[styles.tabBtn, activeTab === "visits" && styles.tabBtnActive]}
-                    activeOpacity={0.8}
-                    onPress={() => setActiveTab("visits")}
-                  >
-                    <MaterialCommunityIcons
-                      name="history"
-                      size={16}
-                      color={activeTab === "visits" ? PURPLE : "#64748B"}
-                    />
-                    <Text
-                      style={[
-                        styles.tabBtnText,
-                        activeTab === "visits" && styles.tabBtnTextActive,
-                      ]}
-                    >
-                      Visits & Activity ({((reportData?.activities ?? [])).length})
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[styles.tabBtn, activeTab === "team" && styles.tabBtnActive]}
-                    activeOpacity={0.8}
-                    onPress={() => setActiveTab("team")}
-                  >
-                    <MaterialCommunityIcons
-                      name="account-group-outline"
-                      size={16}
-                      color={activeTab === "team" ? PURPLE : "#64748B"}
-                    />
-                    <Text
-                      style={[
-                        styles.tabBtnText,
-                        activeTab === "team" && styles.tabBtnTextActive,
-                      ]}
-                    >
-                      Team Summary ({((reportData?.breakdown ?? []) as TeamMemberBreakdown[]).length})
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <View style={styles.sectionHeaderRow}>
-                  <MaterialCommunityIcons name="history" size={20} color={PURPLE} />
-                  <Text style={styles.sectionTitle}>
-                    Activity & Visits History ({(reportData?.activities ?? (reportData?.breakdown as RecentActivityItem[]) ?? []).length})
-                  </Text>
-                </View>
-              )}
-
-              {/* Multi-User: Team Summary View */}
-              {reportData?.is_multi_user && activeTab === "team" ? (
-                (reportData.breakdown as TeamMemberBreakdown[]).length === 0 ? (
-                  <View style={styles.emptyWrap}>
-                    <MaterialCommunityIcons name="chart-box-outline" size={44} color="#CBD5E1" />
-                    <Text style={styles.emptyTitle}>No records in this period</Text>
-                    <Text style={styles.emptySub}>
-                      Try switching to another date filter like This Month or Yearly.
-                    </Text>
-                  </View>
-                ) : (
-                  (reportData.breakdown as TeamMemberBreakdown[]).map((emp) => (
-                    <TouchableOpacity
-                      key={emp.user_id}
-                      style={styles.empCard}
-                      activeOpacity={0.85}
-                      onPress={() => {
-                        setSelectedUserId(emp.user_id);
-                        setActiveTab("visits");
-                      }}
-                    >
-                      {/* Top Header: Avatar, Name & Position, Status Pill */}
-                      <View style={styles.empCardHeader}>
-                        <View style={styles.empAvatar}>
-                          <Text style={styles.empAvatarText}>
-                            {emp.name.substring(0, 2).toUpperCase()}
-                          </Text>
-                        </View>
-
-                        <View style={styles.empInfo}>
-                          <Text style={styles.empName} numberOfLines={1}>
-                            {emp.name}
-                          </Text>
-                          <Text style={styles.empPosition} numberOfLines={1}>
-                            {emp.position || "Field Worker"}
-                            {emp.employee_id ? ` • ${emp.employee_id}` : ""}
-                          </Text>
-                        </View>
-
-                        <View
-                          style={[
-                            styles.statusPill,
-                            emp.day_status === "Working" && styles.statusWorking,
-                            emp.day_status === "Completed" && styles.statusCompleted,
-                          ]}
-                        >
-                          <View
-                            style={[
-                              styles.statusDot,
-                              emp.day_status === "Working" && { backgroundColor: "#2563EB" },
-                              emp.day_status === "Completed" && { backgroundColor: "#059669" },
-                              emp.day_status === "Not Started" && { backgroundColor: "#94A3B8" },
-                            ]}
-                          />
-                          <Text
-                            style={[
-                              styles.statusPillText,
-                              emp.day_status === "Working" && styles.statusWorkingText,
-                              emp.day_status === "Completed" && styles.statusCompletedText,
-                            ]}
-                          >
-                            {emp.day_status}
-                          </Text>
-                        </View>
-                      </View>
-
-                      {/* Metrics: Visits and Expenses (Orders Hidden) */}
-                      <View style={styles.empMetricsRow}>
-                        <View style={styles.empMetricCol}>
-                          <View style={styles.empMetricHeader}>
-                            <MaterialCommunityIcons name="map-marker-check-outline" size={15} color="#3B82F6" />
-                            <Text style={styles.empMetricLabel}>Visits</Text>
-                          </View>
-                          <Text style={styles.empMetricVal}>{emp.visits_count}</Text>
-                        </View>
-
-                        <View style={styles.empMetricDivider} />
-
-                        <View style={styles.empMetricCol}>
-                          <View style={styles.empMetricHeader}>
-                            <MaterialCommunityIcons name="receipt-text-outline" size={15} color="#EA580C" />
-                            <Text style={styles.empMetricLabel}>Expenses</Text>
-                          </View>
-                          <Text style={styles.empMetricVal}>₹ {(emp.expenses_total || 0).toLocaleString("en-IN")}</Text>
-                        </View>
-                      </View>
-
-                      {/* Footer Hint */}
-                      <View style={styles.empCardFooter}>
-                        <Text style={styles.empCardFooterText}>View Worker's Visits</Text>
-                        <MaterialIcons name="chevron-right" size={16} color={PURPLE} />
-                      </View>
-                    </TouchableOpacity>
-                  ))
-                )
-              ) : (
-                // Visits & Activity List with Sale / Visit Notes
-                (() => {
-                  const allItems: RecentActivityItem[] =
-                    reportData?.activities ??
-                    (!reportData?.is_multi_user ? (reportData?.breakdown as RecentActivityItem[]) : []);
-
-                  const totalPartyVisits = allItems.filter(
-                    (i) => i.visit_type === "party" || !i.visit_type
-                  ).length;
-                  const totalFarmerVisits = allItems.filter(
-                    (i) => i.visit_type === "farmer"
-                  ).length;
-
-                  const filteredItems = allItems.filter((i) => {
-                    if (visitTypeFilter === "farmer") return i.visit_type === "farmer";
-                    if (visitTypeFilter === "party") return i.visit_type !== "farmer";
-                    return true;
-                  });
-
-                  if (allItems.length === 0) {
-                    return (
-                      <View style={styles.emptyWrap}>
-                        <MaterialCommunityIcons name="storefront-outline" size={44} color="#CBD5E1" />
-                        <Text style={styles.emptyTitle}>No visits found in this period</Text>
-                        <Text style={styles.emptySub}>
-                          Visits and consultation notes logged by workers will show up here.
-                        </Text>
-                      </View>
-                    );
-                  }
-
-                  return (
-                    <View>
-                      {/* Sub-filter tabs: All | Shop Visits | Farmer Visits */}
-                      <View style={styles.visitFilterTabsRow}>
-                        <TouchableOpacity
-                          style={[
-                            styles.visitFilterTab,
-                            visitTypeFilter === "all" && styles.visitFilterTabActive,
-                          ]}
-                          onPress={() => setVisitTypeFilter("all")}
-                        >
-                          <Text
-                            style={[
-                              styles.visitFilterTabText,
-                              visitTypeFilter === "all" && styles.visitFilterTabTextActive,
-                            ]}
-                          >
-                            All ({allItems.length})
-                          </Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={[
-                            styles.visitFilterTab,
-                            visitTypeFilter === "party" && styles.visitFilterTabActive,
-                          ]}
-                          onPress={() => setVisitTypeFilter("party")}
-                        >
-                          <MaterialCommunityIcons
-                            name="storefront-outline"
-                            size={13}
-                            color={visitTypeFilter === "party" ? "#FFFFFF" : PURPLE}
-                          />
-                          <Text
-                            style={[
-                              styles.visitFilterTabText,
-                              visitTypeFilter === "party" && styles.visitFilterTabTextActive,
-                            ]}
-                          >
-                            Shop ({totalPartyVisits})
-                          </Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={[
-                            styles.visitFilterTab,
-                            visitTypeFilter === "farmer" && styles.visitFilterTabActive,
-                          ]}
-                          onPress={() => setVisitTypeFilter("farmer")}
-                        >
-                          <MaterialCommunityIcons
-                            name="tractor"
-                            size={13}
-                            color={visitTypeFilter === "farmer" ? "#FFFFFF" : "#059669"}
-                          />
-                          <Text
-                            style={[
-                              styles.visitFilterTabText,
-                              visitTypeFilter === "farmer" && styles.visitFilterTabTextActive,
-                            ]}
-                          >
-                            Farmer ({totalFarmerVisits})
-                          </Text>
-                        </TouchableOpacity>
-                      </View>
-
-                      {filteredItems.length === 0 ? (
-                        <View style={styles.emptyWrap}>
-                          <MaterialCommunityIcons
-                            name={visitTypeFilter === "farmer" ? "tractor" : "storefront-outline"}
-                            size={44}
-                            color="#CBD5E1"
-                          />
-                          <Text style={styles.emptyTitle}>
-                            No {visitTypeFilter === "farmer" ? "farmer" : "shop"} visits in this filter
-                          </Text>
-                        </View>
-                      ) : (
-                        filteredItems.map((act) => {
-                          const isFarmer = act.visit_type === "farmer";
-                          return (
-                            <View key={act.id} style={styles.visitCard}>
-                              {/* Header: Party / Farmer Name & Badges */}
-                              <View style={styles.visitHeaderRow}>
-                                <View style={[styles.visitIconWrap, isFarmer && { backgroundColor: "#ECFDF5" }]}>
-                                  <MaterialCommunityIcons
-                                    name={isFarmer ? "tractor" : "storefront-outline"}
-                                    size={20}
-                                    color={isFarmer ? "#059669" : PURPLE}
-                                  />
-                                </View>
-                                <View style={styles.visitPartyInfo}>
-                                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexWrap: "wrap", marginBottom: 3 }}>
-                                    <View style={isFarmer ? styles.farmerVisitBadge : styles.shopVisitBadge}>
-                                      <MaterialCommunityIcons
-                                        name={isFarmer ? "tractor" : "storefront-outline"}
-                                        size={10}
-                                        color={isFarmer ? "#059669" : PURPLE}
-                                      />
-                                      <Text style={isFarmer ? styles.farmerVisitBadgeText : styles.shopVisitBadgeText}>
-                                        {isFarmer ? "Farmer" : "Shop / Dealer"}
-                                      </Text>
-                                    </View>
-                                    {act.entity_code ? (
-                                      <View style={styles.entityCodeBadge}>
-                                        <Text style={styles.entityCodeBadgeText}>{act.entity_code}</Text>
-                                      </View>
-                                    ) : null}
-                                  </View>
-                                  <Text style={styles.visitPartyName} numberOfLines={1}>
-                                    {act.entity_name || act.party_name || act.title}
-                                  </Text>
-                                  {(act.entity_location || act.party_city) ? (
-                                    <View style={{ flexDirection: "row", alignItems: "center", gap: 3, marginTop: 1 }}>
-                                      <MaterialIcons name="place" size={12} color="#6B7280" />
-                                      <Text style={styles.visitPartyCity}>{act.entity_location || act.party_city}</Text>
-                                    </View>
-                                  ) : null}
-                                </View>
-                                <View
-                                  style={[
-                                    styles.activityBadge,
-                                    act.is_success ? styles.badgeSuccess : styles.badgePending,
-                                  ]}
-                                >
-                                  <MaterialCommunityIcons
-                                    name={act.is_success ? "check-circle" : "clock-outline"}
-                                    size={13}
-                                    color={act.is_success ? "#059669" : "#D97706"}
-                                  />
-                                  <Text
-                                    style={[
-                                      styles.activityBadgeText,
-                                      act.is_success ? styles.badgeSuccessText : styles.badgePendingText,
-                                    ]}
-                                  >
-                                    {act.status}
-                                  </Text>
-                                </View>
-                              </View>
-
-                      {/* Meta Info Grid: Worker, Time, Purpose */}
-                      <View style={styles.visitMetaGrid}>
-                        {act.user_name ? (
-                          <View style={styles.visitMetaItem}>
-                            <MaterialCommunityIcons name="account" size={13} color="#64748B" />
-                            <Text style={styles.visitMetaText} numberOfLines={1}>
-                              {act.user_name}
-                            </Text>
-                          </View>
-                        ) : null}
-
-                        <View style={styles.visitMetaItem}>
-                          <MaterialCommunityIcons name="calendar-clock" size={13} color="#64748B" />
-                          <Text style={styles.visitMetaText}>
-                            {act.date} • In: {act.time}
-                            {act.check_out_time ? ` • Out: ${act.check_out_time}` : ""}
-                          </Text>
-                        </View>
-
-                        {act.purpose ? (
-                          <View style={styles.visitMetaItem}>
-                            <MaterialCommunityIcons name="target" size={13} color="#64748B" />
-                            <Text style={styles.visitMetaText} numberOfLines={1}>
-                              {act.purpose}
-                            </Text>
-                          </View>
-                        ) : null}
-                      </View>
-
-                      {/* Sale / Visit Notes Box */}
-                      <View style={styles.notesContainer}>
-                        <View style={styles.notesHeader}>
-                          <MaterialCommunityIcons name="comment-text-outline" size={13} color={PURPLE} />
-                          <Text style={styles.notesLabel}>Sale / Visit Notes</Text>
-                        </View>
-                        {act.notes && act.notes.trim() ? (
-                          <Text style={styles.notesContent}>{act.notes.trim()}</Text>
-                        ) : (
-                          <Text style={styles.notesPlaceholder}>— No notes recorded for this visit —</Text>
-                        )}
-                      </View>
-
-                      {/* Check-In Photo Thumbnail */}
-                      {act.check_in_photo ? (
-                        <View style={styles.photoRow}>
-                          <TouchableOpacity
-                            style={styles.photoBtn}
-                            activeOpacity={0.8}
-                            onPress={() => setPreviewPhoto(act.check_in_photo!)}
-                          >
-                            <CachedImage
-                              source={{ uri: act.check_in_photo }}
-                              style={styles.photoThumbnail}
-                            />
-                            <View style={styles.photoBadge}>
-                              <MaterialCommunityIcons name="camera" size={11} color="#fff" />
-                              <Text style={styles.photoBadgeText}>Check-in Photo</Text>
-                            </View>
-                          </TouchableOpacity>
-                        </View>
-                      ) : null}
-                    </View>
-                  );
-                })
-              )}
-            </View>
-          );
-        })()
-              )}
-            </View>
-          </>
-        )}
-      </ScrollView>
+      />
 
       {/* ── Team Member Selection Modal ── */}
       <Modal visible={showTeamModal} transparent animationType="slide">

@@ -2,10 +2,11 @@ import { MaterialCommunityIcons, MaterialIcons } from "@expo/vector-icons";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import * as ImagePicker from "expo-image-picker";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   Image,
   Modal,
   ScrollView,
@@ -22,11 +23,8 @@ import { optimizeImageForUpload } from "../utils/imageOptimizer";
 
 import { submitDayStart } from "../api/day";
 import {
-  getMasterTourPurposes,
-  getMasterTourTypes,
-  getMasterVehicleTypes,
-  getMasterParties,
-  getMasterLocations,
+  getDayStartFormData,
+  getMasterPartiesPaginated,
 } from "../api/master";
 import type {
   MasterItem,
@@ -34,7 +32,6 @@ import type {
   VehicleType,
   Party,
   District,
-  Area,
 } from "../api/master";
 import type { RootStackParamList } from "../navigation/RootNavigator";
 import { LocationTrackingService } from "../services/LocationTrackingService";
@@ -52,9 +49,16 @@ export default function DayStartScreen() {
   const [vehicleTypes, setVehicleTypes] = useState<VehicleType[]>([]);
   const [districts, setDistricts] = useState<District[]>([]);
   const [parties, setParties] = useState<Party[]>([]);
+  const [partiesLoading, setPartiesLoading] = useState(false);
+  const [partiesHasMore, setPartiesHasMore] = useState(false);
+  const [partiesPage, setPartiesPage] = useState(1);
   const [farmers, setFarmers] = useState<FarmerProfile[]>([]);
   const [farmersLoading, setFarmersLoading] = useState(false);
+  const [farmersHasMore, setFarmersHasMore] = useState(false);
+  const [farmersPage, setFarmersPage] = useState(1);
   const [masterLoading, setMasterLoading] = useState(true);
+  const partyReqIdRef = useRef(0);
+  const farmerReqIdRef = useRef(0);
 
   // ── Form state ────────────────────────────────────────────────────────────
   const [tourPurpose, setTourPurpose] = useState<TourPurpose | null>(null);
@@ -83,37 +87,28 @@ export default function DayStartScreen() {
   const [placesModalTab, setPlacesModalTab] = useState<"dealers" | "farmers">("dealers");
   const [submitting, setSubmitting] = useState(false);
 
-  // ── Load master data on mount ─────────────────────────────────────────────
+  // ── Load master data on mount (single combined endpoint) ─────────────────
   useEffect(() => {
     (async () => {
       setMasterLoading(true);
       try {
-        const [p, t, v, locs, partiesRes] = await Promise.all([
-          getMasterTourPurposes(),
-          getMasterTourTypes(),
-          getMasterVehicleTypes(),
-          getMasterLocations(),
-          getMasterParties(),
-        ]);
-        setTourPurposes(p.data);
-        setTourTypes(t.data);
-        setVehicleTypes(v.data);
-        setDistricts(locs.data);
-        setParties(partiesRes.data);
+        const res = await getDayStartFormData();
+        const form = res.data;
+        setTourPurposes(form.tour_purposes ?? []);
+        setTourTypes(form.tour_types ?? []);
+        setVehicleTypes(form.vehicle_types ?? []);
+        setDistricts(form.locations ?? []);
+        setParties(form.parties ?? []);
+        setPartiesHasMore((form.parties_total ?? 0) > (form.parties?.length ?? 0));
 
         // Set defaults
-        if (p.data.length) setTourPurpose(p.data[0]);
-        if (t.data.length) setTourType(t.data[0]);
-        if (v.data.length) setVehicleType(v.data[0]);
-        if (locs.data.length) {
-          const initialDists: Record<number, boolean> = {};
-          locs.data.forEach((d) => (initialDists[d.id] = true));
-          setSelectedDistrictIds(initialDists);
-        }
+        if (form.tour_purposes?.length) setTourPurpose(form.tour_purposes[0]);
+        if (form.tour_types?.length) setTourType(form.tour_types[0]);
+        if (form.vehicle_types?.length) setVehicleType(form.vehicle_types[0]);
       } catch (e: any) {
         Alert.alert(
           "Error",
-          "Failed to load form data. Please check your connection.",
+          e?.message || "Failed to load form data. Please check your connection.",
         );
       } finally {
         setMasterLoading(false);
@@ -186,70 +181,89 @@ export default function DayStartScreen() {
     return `${selectedAreasList.length} Areas (${selectedAreasList.map((a) => a.name).join(", ")})`;
   }, [selectedAreasList, selectedDistrictsList]);
 
-  // ── Parties filtered by Districts/Areas & Search ──────────────────────────
-  const filteredParties = useMemo(() => {
-    let list = parties.filter((p) => p.approval_status !== "pending" && p.approval_status !== "rejected");
-
-    // Location-based filtering:
-    if (selectedAreasList.length > 0) {
-      const areaSet = new Set(selectedAreasList.map((a) => a.id));
-      list = list.filter((p) => p.area_id && areaSet.has(p.area_id));
-    } else if (selectedDistrictsList.length > 0) {
-      const distSet = new Set(selectedDistrictsList.map((d) => d.id));
-      list = list.filter((p) => p.district_id && distSet.has(p.district_id));
-    }
-
-    const q = partySearch.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
-      (p) => p.name.toLowerCase().includes(q) || (p.mobile ?? "").includes(q),
-    );
-  }, [parties, selectedDistrictsList, selectedAreasList, partySearch]);
-
-  // ── Load farmers dynamically based on selected districts/areas ────────────
-  useEffect(() => {
-    const distIds = Object.entries(selectedDistrictIds)
-      .filter(([, v]) => v)
-      .map(([k]) => Number(k));
-    const areaIds = Object.entries(selectedAreaIds)
-      .filter(([, v]) => v)
-      .map(([k]) => Number(k));
-
-    let isMounted = true;
-    setFarmersLoading(true);
-    getFarmers({
-      district_ids: distIds.length > 0 ? distIds : undefined,
-      area_ids: areaIds.length > 0 ? areaIds : undefined,
-      per_page: 50,
-    })
-      .then((res) => {
-        if (isMounted && res?.data) {
-          setFarmers(res.data);
+  // ── Load parties & farmers dynamically with debounced backend search & pagination ──
+  const loadPartiesPage = useCallback(
+    async (pageToLoad: number, searchStr: string, distIds: number[], areaIds: number[]) => {
+      const reqId = ++partyReqIdRef.current;
+      setPartiesLoading(true);
+      try {
+        const res = await getMasterPartiesPaginated({
+          page: pageToLoad,
+          per_page: 30,
+          search: searchStr,
+          district_ids: distIds.length > 0 ? distIds : undefined,
+          area_ids: areaIds.length > 0 ? areaIds : undefined,
+        });
+        if (reqId !== partyReqIdRef.current) return;
+        if (res.success && res.data) {
+          setParties((prev) => (pageToLoad === 1 ? res.data : [...prev, ...res.data]));
+          setPartiesHasMore(Boolean(res.has_more));
+          setPartiesPage(pageToLoad);
         }
-      })
-      .catch((err) => {
+      } catch (err) {
+        console.warn("Failed to load parties for selected area/district:", err);
+      } finally {
+        if (reqId === partyReqIdRef.current) setPartiesLoading(false);
+      }
+    },
+    [],
+  );
+
+  const loadFarmersPage = useCallback(
+    async (pageToLoad: number, searchStr: string, distIds: number[], areaIds: number[]) => {
+      const reqId = ++farmerReqIdRef.current;
+      setFarmersLoading(true);
+      try {
+        const res = await getFarmers({
+          page: pageToLoad,
+          per_page: 30,
+          search: searchStr.trim() || undefined,
+          district_ids: distIds.length > 0 ? distIds : undefined,
+          area_ids: areaIds.length > 0 ? areaIds : undefined,
+        });
+        if (reqId !== farmerReqIdRef.current) return;
+        if (res?.data) {
+          setFarmers((prev) => (pageToLoad === 1 ? res.data : [...prev, ...res.data]));
+          setFarmersHasMore(Boolean(res.pagination?.has_more));
+          setFarmersPage(pageToLoad);
+        }
+      } catch (err) {
         console.warn("Failed to load farmers for selected area/district:", err);
-      })
-      .finally(() => {
-        if (isMounted) setFarmersLoading(false);
-      });
+      } finally {
+        if (reqId === farmerReqIdRef.current) setFarmersLoading(false);
+      }
+    },
+    [],
+  );
 
-    return () => {
-      isMounted = false;
-    };
-  }, [selectedDistrictIds, selectedAreaIds]);
+  const selectedDistIdsArr = useMemo(
+    () => Object.entries(selectedDistrictIds).filter(([, v]) => v).map(([k]) => Number(k)),
+    [selectedDistrictIds],
+  );
 
-  const filteredFarmers = useMemo(() => {
-    const q = farmerSearch.trim().toLowerCase();
-    if (!q) return farmers;
-    return farmers.filter(
-      (f) =>
-        f.name.toLowerCase().includes(q) ||
-        (f.mobile ?? "").includes(q) ||
-        (f.village ?? "").toLowerCase().includes(q) ||
-        (f.major_crops ?? "").toLowerCase().includes(q)
-    );
-  }, [farmers, farmerSearch]);
+  const selectedAreaIdsArr = useMemo(
+    () => Object.entries(selectedAreaIds).filter(([, v]) => v).map(([k]) => Number(k)),
+    [selectedAreaIds],
+  );
+
+  useEffect(() => {
+    if (!partyModalOpen) return;
+    const timer = setTimeout(() => {
+      loadPartiesPage(1, partySearch, selectedDistIdsArr, selectedAreaIdsArr);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [partyModalOpen, partySearch, selectedDistIdsArr, selectedAreaIdsArr, loadPartiesPage]);
+
+  useEffect(() => {
+    if (!partyModalOpen) return;
+    const timer = setTimeout(() => {
+      loadFarmersPage(1, farmerSearch, selectedDistIdsArr, selectedAreaIdsArr);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [partyModalOpen, farmerSearch, selectedDistIdsArr, selectedAreaIdsArr, loadFarmersPage]);
+
+  const filteredParties = parties;
+  const filteredFarmers = farmers;
 
   const selectedCount = useMemo(
     () => Object.values(selectedPartyIds).filter(Boolean).length,
@@ -652,12 +666,25 @@ export default function DayStartScreen() {
         partyQuery={partySearch}
         onPartyQueryChange={setPartySearch}
         parties={filteredParties}
+        partiesLoading={partiesLoading}
+        partiesHasMore={partiesHasMore}
+        onLoadMoreParties={() => {
+          if (!partiesLoading && partiesHasMore) {
+            loadPartiesPage(partiesPage + 1, partySearch, selectedDistIdsArr, selectedAreaIdsArr);
+          }
+        }}
         selectedParties={selectedPartyIds}
         onToggleParty={(id) => setSelectedPartyIds((s) => ({ ...s, [id]: !s[id] }))}
         farmerQuery={farmerSearch}
         onFarmerQueryChange={setFarmerSearch}
         farmers={filteredFarmers}
         farmersLoading={farmersLoading}
+        farmersHasMore={farmersHasMore}
+        onLoadMoreFarmers={() => {
+          if (!farmersLoading && farmersHasMore) {
+            loadFarmersPage(farmersPage + 1, farmerSearch, selectedDistIdsArr, selectedAreaIdsArr);
+          }
+        }}
         selectedFarmers={selectedFarmerIds}
         onToggleFarmer={(id) => setSelectedFarmerIds((s) => ({ ...s, [id]: !s[id] }))}
         onDone={() => setPartyModalOpen(false)}
@@ -781,12 +808,17 @@ function PlacesToVisitModal({
   partyQuery,
   onPartyQueryChange,
   parties,
+  partiesLoading,
+  partiesHasMore,
+  onLoadMoreParties,
   selectedParties,
   onToggleParty,
   farmerQuery,
   onFarmerQueryChange,
   farmers,
   farmersLoading,
+  farmersHasMore,
+  onLoadMoreFarmers,
   selectedFarmers,
   onToggleFarmer,
   onDone,
@@ -798,12 +830,17 @@ function PlacesToVisitModal({
   partyQuery: string;
   onPartyQueryChange: (v: string) => void;
   parties: Party[];
+  partiesLoading: boolean;
+  partiesHasMore: boolean;
+  onLoadMoreParties: () => void;
   selectedParties: Record<number, boolean>;
   onToggleParty: (id: number) => void;
   farmerQuery: string;
   onFarmerQueryChange: (v: string) => void;
   farmers: FarmerProfile[];
   farmersLoading: boolean;
+  farmersHasMore: boolean;
+  onLoadMoreFarmers: () => void;
   selectedFarmers: Record<number, boolean>;
   onToggleFarmer: (id: number) => void;
   onDone: () => void;
@@ -895,113 +932,152 @@ function PlacesToVisitModal({
             </TouchableOpacity>
           </View>
 
-          {/* Content List */}
+          {/* Content List (Virtualized FlatList) */}
           {activeTab === "dealers" ? (
-            <ScrollView
+            <FlatList
+              data={parties}
+              keyExtractor={(item) => String(item.id)}
+              keyboardShouldPersistTaps="handled"
+              initialNumToRender={15}
+              maxToRenderPerBatch={15}
+              windowSize={5}
+              onEndReached={onLoadMoreParties}
+              onEndReachedThreshold={0.4}
               contentContainerStyle={[
                 styles.partyList,
                 { paddingBottom: Math.max(insets.bottom, 14) + 24 },
               ]}
-            >
-              {parties.length === 0 ? (
-                <Text style={styles.noParties}>No dealers found in this location</Text>
-              ) : (
-                parties.map((item) => {
-                  const checked = !!selectedParties[item.id];
-                  return (
-                    <TouchableOpacity
-                      key={item.id}
-                      style={styles.partyRowItem}
-                      onPress={() => onToggleParty(item.id)}
-                    >
-                      <MaterialCommunityIcons
-                        name={
-                          checked
-                            ? "checkbox-marked-outline"
-                            : "checkbox-blank-outline"
-                        }
-                        size={22}
-                        color="#7367F0"
-                      />
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.partyRowText}>{item.name}</Text>
-                        {item.mobile ? (
-                          <Text style={styles.partyRowSub}>{item.mobile}</Text>
-                        ) : null}
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })
-              )}
-            </ScrollView>
+              ListEmptyComponent={
+                partiesLoading ? (
+                  <View style={{ paddingVertical: 40, alignItems: "center" }}>
+                    <ActivityIndicator size="small" color="#7367F0" />
+                    <Text style={{ marginTop: 8, color: "#6B7280", fontSize: 13 }}>
+                      Loading dealers...
+                    </Text>
+                  </View>
+                ) : (
+                  <Text style={styles.noParties}>No dealers found in this location</Text>
+                )
+              }
+              ListFooterComponent={
+                partiesLoading && parties.length > 0 ? (
+                  <View style={{ paddingVertical: 14, alignItems: "center" }}>
+                    <ActivityIndicator size="small" color="#7367F0" />
+                  </View>
+                ) : partiesHasMore ? (
+                  <View style={{ paddingVertical: 8 }} />
+                ) : null
+              }
+              renderItem={({ item }) => {
+                const checked = !!selectedParties[item.id];
+                return (
+                  <TouchableOpacity
+                    style={styles.partyRowItem}
+                    onPress={() => onToggleParty(item.id)}
+                  >
+                    <MaterialCommunityIcons
+                      name={
+                        checked
+                          ? "checkbox-marked-outline"
+                          : "checkbox-blank-outline"
+                      }
+                      size={22}
+                      color="#7367F0"
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.partyRowText}>{item.name}</Text>
+                      {item.mobile ? (
+                        <Text style={styles.partyRowSub}>{item.mobile}</Text>
+                      ) : null}
+                    </View>
+                  </TouchableOpacity>
+                );
+              }}
+            />
           ) : (
-            <ScrollView
+            <FlatList
+              data={farmers}
+              keyExtractor={(item) => String(item.id)}
+              keyboardShouldPersistTaps="handled"
+              initialNumToRender={15}
+              maxToRenderPerBatch={15}
+              windowSize={5}
+              onEndReached={onLoadMoreFarmers}
+              onEndReachedThreshold={0.4}
               contentContainerStyle={[
                 styles.partyList,
                 { paddingBottom: Math.max(insets.bottom, 14) + 24 },
               ]}
-            >
-              {farmersLoading ? (
-                <View style={{ paddingVertical: 40, alignItems: "center" }}>
-                  <ActivityIndicator size="small" color="#7367F0" />
-                  <Text style={{ marginTop: 8, color: "#6B7280", fontSize: 13 }}>
-                    Loading farmers...
+              ListEmptyComponent={
+                farmersLoading ? (
+                  <View style={{ paddingVertical: 40, alignItems: "center" }}>
+                    <ActivityIndicator size="small" color="#7367F0" />
+                    <Text style={{ marginTop: 8, color: "#6B7280", fontSize: 13 }}>
+                      Loading farmers...
+                    </Text>
+                  </View>
+                ) : (
+                  <Text style={styles.noParties}>
+                    No farmers registered in selected location yet.
                   </Text>
-                </View>
-              ) : farmers.length === 0 ? (
-                <Text style={styles.noParties}>
-                  No farmers registered in selected location yet.
-                </Text>
-              ) : (
-                farmers.map((item) => {
-                  const checked = !!selectedFarmers[item.id];
-                  return (
-                    <TouchableOpacity
-                      key={item.id}
-                      style={styles.partyRowItem}
-                      onPress={() => onToggleFarmer(item.id)}
-                    >
-                      <MaterialCommunityIcons
-                        name={
-                          checked
-                            ? "checkbox-marked-outline"
-                            : "checkbox-blank-outline"
-                        }
-                        size={22}
-                        color="#7367F0"
-                      />
-                      <View style={{ flex: 1 }}>
-                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                          <Text style={styles.partyRowText}>{item.name}</Text>
-                          {item.total_land_acres ? (
-                            <Text style={{ fontSize: 11, color: "#7367F0", fontWeight: "700" }}>
-                              {item.total_land_acres} Acres
-                            </Text>
-                          ) : null}
-                        </View>
-                        {item.father_or_husband_name || item.area?.name || item.district?.name ? (
-                          <Text style={styles.farmerVillageText}>
-                            {[
-                              item.father_or_husband_name ? `S/O ${item.father_or_husband_name}` : null,
-                              item.area?.name ? `Area: ${item.area.name}` : null,
-                              item.district?.name ? `Dist: ${item.district.name}` : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" • ")}
+                )
+              }
+              ListFooterComponent={
+                farmersLoading && farmers.length > 0 ? (
+                  <View style={{ paddingVertical: 14, alignItems: "center" }}>
+                    <ActivityIndicator size="small" color="#7367F0" />
+                  </View>
+                ) : farmersHasMore ? (
+                  <View style={{ paddingVertical: 8 }} />
+                ) : null
+              }
+              renderItem={({ item }) => {
+                const checked = !!selectedFarmers[item.id];
+                return (
+                  <TouchableOpacity
+                    style={styles.partyRowItem}
+                    onPress={() => onToggleFarmer(item.id)}
+                  >
+                    <MaterialCommunityIcons
+                      name={
+                        checked
+                          ? "checkbox-marked-outline"
+                          : "checkbox-blank-outline"
+                      }
+                      size={22}
+                      color="#7367F0"
+                    />
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                        <Text style={styles.partyRowText}>{item.name}</Text>
+                        {item.total_land_acres ? (
+                          <Text style={{ fontSize: 11, color: "#7367F0", fontWeight: "700" }}>
+                            {item.total_land_acres} Acres
                           </Text>
                         ) : null}
-                        {item.major_crops ? (
-                          <View style={styles.farmerCropBadge}>
-                            <MaterialCommunityIcons name="sprout" size={11} color="#059669" style={{ marginRight: 3 }} />
-                            <Text style={styles.farmerCropText}>{item.major_crops}</Text>
-                          </View>
-                        ) : null}
                       </View>
-                    </TouchableOpacity>
-                  );
-                })
-              )}
-            </ScrollView>
+                      {item.father_or_husband_name || item.area?.name || item.district?.name ? (
+                        <Text style={styles.farmerVillageText}>
+                          {[
+                            item.father_or_husband_name ? `S/O ${item.father_or_husband_name}` : null,
+                            item.area?.name ? `Area: ${item.area.name}` : null,
+                            item.district?.name ? `Dist: ${item.district.name}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" • ")}
+                        </Text>
+                      ) : null}
+                      {item.major_crops ? (
+                        <View style={styles.farmerCropBadge}>
+                          <MaterialCommunityIcons name="sprout" size={11} color="#059669" style={{ marginRight: 3 }} />
+                          <Text style={styles.farmerCropText}>{item.major_crops}</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  </TouchableOpacity>
+                );
+              }}
+            />
           )}
         </View>
       </View>
@@ -1085,43 +1161,44 @@ function MultiSelectModal({
               )}
             </View>
           )}
-          <ScrollView
+          <FlatList
+            data={filtered}
+            keyExtractor={(item) => String(item.id)}
+            keyboardShouldPersistTaps="handled"
+            initialNumToRender={20}
+            maxToRenderPerBatch={20}
+            windowSize={5}
             contentContainerStyle={[
               styles.partyList,
               { paddingBottom: Math.max(insets.bottom, 14) + 24 },
             ]}
-          >
-            {filtered.length === 0 ? (
-              <Text style={styles.noParties}>No locations found</Text>
-            ) : (
-              filtered.map((item) => {
-                const checked = !!selected[item.id];
-                return (
-                  <TouchableOpacity
-                    key={item.id}
-                    style={styles.partyRowItem}
-                    onPress={() => onToggle(item.id)}
-                  >
-                    <MaterialCommunityIcons
-                      name={
-                        checked
-                          ? "checkbox-marked-outline"
-                          : "checkbox-blank-outline"
-                      }
-                      size={22}
-                      color="#7367F0"
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.partyRowText}>{item.name}</Text>
-                      {item.subtitle ? (
-                        <Text style={styles.partyRowSub}>{item.subtitle}</Text>
-                      ) : null}
-                    </View>
-                  </TouchableOpacity>
-                );
-              })
-            )}
-          </ScrollView>
+            ListEmptyComponent={<Text style={styles.noParties}>No locations found</Text>}
+            renderItem={({ item }) => {
+              const checked = !!selected[item.id];
+              return (
+                <TouchableOpacity
+                  style={styles.partyRowItem}
+                  onPress={() => onToggle(item.id)}
+                >
+                  <MaterialCommunityIcons
+                    name={
+                      checked
+                        ? "checkbox-marked-outline"
+                        : "checkbox-blank-outline"
+                    }
+                    size={22}
+                    color="#7367F0"
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.partyRowText}>{item.name}</Text>
+                    {item.subtitle ? (
+                      <Text style={styles.partyRowSub}>{item.subtitle}</Text>
+                    ) : null}
+                  </View>
+                </TouchableOpacity>
+              );
+            }}
+          />
         </View>
       </View>
     </Modal>

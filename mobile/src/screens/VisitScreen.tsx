@@ -173,67 +173,118 @@ export default function VisitScreen() {
   };
 
   /**
-   * Fetches ACCURATE current location (no cached, no fallback).
-   * Always gets fresh GPS with validation for field visit check-in.
+   * Smart location fetching with progressive fallback strategy.
+   * Priority: High (GPS+Wi-Fi) → Balanced (Wi-Fi+Cellular) → Low (Cellular) → NULL
+   * 
+   * No blocking error popups - returns NULL if all methods fail.
+   * Backend will handle first-visit auto-capture and 300m validation.
    */
-  const fetchSafeLocation = async (): Promise<{ lat?: number; lng?: number }> => {
+  const fetchSafeLocation = async (): Promise<{ 
+    lat?: number; 
+    lng?: number; 
+    accuracy?: number;
+    source?: string;
+  }> => {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== "granted") {
-        Alert.alert(
-          "Location Permission Required",
-          "Please enable location access to check in to visits."
-        );
+        // Don't block with Alert - just log and return NULL
+        console.warn("[Location] Permission denied");
         return {};
       }
 
-      // Show loading indicator to user (they should wait for GPS)
-      console.log("[VisitScreen] Fetching accurate GPS location...");
+      // ═══════════════════════════════════════════════════════════
+      // TRY 1: High Accuracy (GPS + Wi-Fi) - Best balance
+      // ═══════════════════════════════════════════════════════════
+      setCheckInStatus("Getting accurate location (GPS)...");
+      try {
+        const highAccuracy = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+          timeInterval: 10000, // 10 second timeout
+        });
 
-      // Fetch FRESH position using BestForNavigation (most accurate)
-      // - No maximumAge option in expo-location (always gets fresh GPS)
-      // - timeInterval: 15000 = 15 seconds timeout for GPS lock
-      const fresh = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.BestForNavigation,
-        timeInterval: 15000, // Wait up to 15 seconds for accurate fix
-      });
-
-      // Validate GPS accuracy (reject if > 50 meters)
-      if (fresh.coords.accuracy && fresh.coords.accuracy > 50) {
-        Alert.alert(
-          "GPS Accuracy Too Low",
-          `Current GPS accuracy: ${Math.round(fresh.coords.accuracy)}m. Please ensure you are outdoors with clear sky view and try again.`,
-          [{ text: "OK" }]
-        );
-        return {};
+        // Accept if accuracy is good enough (<= 50m)
+        if (highAccuracy.coords.accuracy && highAccuracy.coords.accuracy <= 50) {
+          console.log(
+            `✅ [Location] High accuracy: ${highAccuracy.coords.latitude}, ${highAccuracy.coords.longitude} (${highAccuracy.coords.accuracy?.toFixed(1)}m)`
+          );
+          return {
+            lat: highAccuracy.coords.latitude,
+            lng: highAccuracy.coords.longitude,
+            accuracy: highAccuracy.coords.accuracy,
+            source: "gps",
+          };
+        } else {
+          console.log(
+            `⚠️ [Location] High accuracy not precise enough (${highAccuracy.coords.accuracy?.toFixed(1)}m), trying fallback...`
+          );
+        }
+      } catch (err: any) {
+        console.log("[Location] High accuracy failed:", err.message);
       }
 
-      console.log(
-        `[VisitScreen] GPS acquired: ${fresh.coords.latitude}, ${fresh.coords.longitude} (accuracy: ${fresh.coords.accuracy?.toFixed(1)}m)`
-      );
+      // ═══════════════════════════════════════════════════════════
+      // TRY 2: Balanced Accuracy (Wi-Fi + Cellular Network)
+      // ═══════════════════════════════════════════════════════════
+      setCheckInStatus("Getting location (Wi-Fi)...");
+      try {
+        const balancedAccuracy = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+          timeInterval: 8000, // 8 second timeout
+        });
 
-      return {
-        lat: fresh.coords.latitude,
-        lng: fresh.coords.longitude,
-      };
+        // Accept if accuracy is reasonable (<= 150m)
+        if (balancedAccuracy.coords.accuracy && balancedAccuracy.coords.accuracy <= 150) {
+          console.log(
+            `✅ [Location] Balanced accuracy: ${balancedAccuracy.coords.latitude}, ${balancedAccuracy.coords.longitude} (${balancedAccuracy.coords.accuracy?.toFixed(1)}m)`
+          );
+          return {
+            lat: balancedAccuracy.coords.latitude,
+            lng: balancedAccuracy.coords.longitude,
+            accuracy: balancedAccuracy.coords.accuracy,
+            source: "wifi",
+          };
+        } else {
+          console.log(
+            `⚠️ [Location] Balanced accuracy not precise enough (${balancedAccuracy.coords.accuracy?.toFixed(1)}m), trying cellular...`
+          );
+        }
+      } catch (err: any) {
+        console.log("[Location] Balanced accuracy failed:", err.message);
+      }
+
+      // ═══════════════════════════════════════════════════════════
+      // TRY 3: Low Accuracy (Cellular Network Towers)
+      // ═══════════════════════════════════════════════════════════
+      setCheckInStatus("Getting approximate location (Network)...");
+      try {
+        const lowAccuracy = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Low,
+          timeInterval: 5000, // 5 second timeout
+        });
+
+        console.log(
+          `⚠️ [Location] Low accuracy (cellular): ${lowAccuracy.coords.latitude}, ${lowAccuracy.coords.longitude} (${lowAccuracy.coords.accuracy?.toFixed(1)}m)`
+        );
+        
+        return {
+          lat: lowAccuracy.coords.latitude,
+          lng: lowAccuracy.coords.longitude,
+          accuracy: lowAccuracy.coords.accuracy ?? undefined,
+          source: "cellular",
+        };
+      } catch (err: any) {
+        console.log("[Location] Low accuracy failed:", err.message);
+      }
+
+      // ═══════════════════════════════════════════════════════════
+      // ALL METHODS FAILED - Return NULL (no blocking error)
+      // ═══════════════════════════════════════════════════════════
+      console.warn("[Location] ⚠️ All location methods failed, returning NULL");
+      return {}; // Backend will store NULL, no error on next attempt
+
     } catch (err: any) {
-      console.error("[VisitScreen] Location fetch failed:", err);
-      
-      // Give user helpful error message
-      if (err.code === "E_LOCATION_TIMEOUT") {
-        Alert.alert(
-          "GPS Timeout",
-          "Unable to get accurate GPS location. Please:\n• Move to an open area with clear sky view\n• Ensure GPS/Location is enabled\n• Try again in a moment",
-          [{ text: "OK" }]
-        );
-      } else {
-        Alert.alert(
-          "Location Error",
-          "Unable to get your current location. Please ensure GPS is enabled and you have location permissions.",
-          [{ text: "OK" }]
-        );
-      }
-      
+      console.error("[Location] Unexpected error:", err);
       return {};
     }
   };
@@ -248,20 +299,24 @@ export default function VisitScreen() {
     }
 
     setSubmitting(true);
-    setCheckInStatus("Acquiring GPS location...");
+    setCheckInStatus("Getting location...");
 
     try {
-      // 1. Fetch GPS location upfront before opening camera (MANDATORY)
+      // 1. Try to fetch location (non-blocking, progressive fallback)
       const loc = await fetchSafeLocation();
       
-      // BLOCK check-in if location not obtained
-      if (!loc.lat || !loc.lng) {
-        Alert.alert(
-          "Location Required",
-          "Unable to get GPS location. Please move to open area and try again.",
-          [{ text: "OK" }]
-        );
-        return;
+      // Show accuracy info to user if location obtained
+      if (loc.lat && loc.lng && loc.accuracy) {
+        const accuracyText = loc.accuracy < 50 
+          ? "GPS accurate" 
+          : loc.accuracy < 150 
+            ? "Wi-Fi location" 
+            : "Approximate location";
+        setCheckInStatus(`${accuracyText} (${Math.round(loc.accuracy)}m)`);
+      } else if (!loc.lat || !loc.lng) {
+        // Location not available - still allow check-in but show info
+        setCheckInStatus("Location unavailable - proceeding...");
+        console.warn("[CheckIn] ⚠️ Proceeding with check-in without location");
       }
 
       setCheckInStatus("Opening camera...");
@@ -287,20 +342,30 @@ export default function VisitScreen() {
 
       const checkInPhotoUri = await optimizeImageForUpload(imageResult.assets[0].uri);
 
+      // 3. Submit check-in (backend will handle validation and NULL location)
       const res = await checkIn({ 
         party_id: isFarmerVisit ? undefined : (partyId || undefined),
         farmer_id: isFarmerVisit ? farmerId : undefined,
         visit_type: isFarmerVisit ? "farmer" : "party",
-        lat: loc.lat,
-        lng: loc.lng,
+        lat: loc.lat,  // Can be undefined (backend stores NULL)
+        lng: loc.lng,  // Can be undefined (backend stores NULL)
         check_in_photo_uri: checkInPhotoUri,
         notes: consultationNotes.trim() || undefined,
       });
 
       if (res.success) {
         setActiveVisit(res.data);
+        
+        // Show success message with location status
+        if (!loc.lat || !loc.lng) {
+          showInfo(
+            "Checked In",
+            "Location was unavailable and stored as NULL. Next visit will auto-capture location."
+          );
+        }
       }
     } catch (error: any) {
+      // Backend will return proper error if distance validation fails (>300m)
       showError("Check-in Failed", error.message || "Failed to complete check-in.");
     } finally {
       setSubmitting(false);
@@ -313,14 +378,21 @@ export default function VisitScreen() {
 
     setSubmitting(true);
     try {
+      // Try to get location for checkout (non-blocking)
       let lat: number | undefined;
       let lng: number | undefined;
+      
       try {
         const loc = await fetchSafeLocation();
         lat = loc.lat;
         lng = loc.lng;
+        
+        if (!lat || !lng) {
+          console.warn("[CheckOut] ⚠️ Location unavailable for checkout, proceeding without it");
+        }
       } catch (e) {
-        // ignore location error on checkout if it fails
+        // Silently ignore location errors on checkout
+        console.warn("[CheckOut] Location fetch error ignored:", e);
       }
 
       const notesToSubmit =
@@ -332,6 +404,7 @@ export default function VisitScreen() {
         lat,
         lng,
       });
+      
       if (res.success) {
         setShowCheckOutModal(false);
         setActiveVisit(null);

@@ -74,8 +74,8 @@ export async function loginWithEmailPassword(
  * Fetch the currently authenticated user profile.
  * Called on app boot to restore session.
  */
-export async function fetchMe(): Promise<ApiUser> {
-  const res = await requestJson<MeResponse>("/auth/me");
+export async function fetchMe(timeoutMs = 8000): Promise<ApiUser> {
+  const res = await requestJson<MeResponse>("/auth/me", { timeoutMs });
   return res.data.user;
 }
 

@@ -339,22 +339,25 @@ class DayController extends Controller
             $claimedKm = $request->closing_km - $dayStart->opening_km;
             $gpsDistance = 0;
 
-            // Calculate GPS Distance
-            $logs = GpsTrackingLog::where('user_id', $user->id)
-                ->whereDate('created_at', $today)
-                ->select(['id', 'latitude', 'longitude'])
-                ->orderBy('created_at', 'asc')
-                ->get();
-
-            if ($logs->count() > 1) {
-                for ($i = 1; $i < $logs->count(); $i++) {
+            // Calculate GPS Distance using cursor() to avoid loading all points into memory
+            $gpsDistance = 0;
+            $prevLog = null;
+            foreach (
+                GpsTrackingLog::where('user_id', $user->id)
+                    ->whereDate('created_at', $today)
+                    ->select(['id', 'latitude', 'longitude'])
+                    ->orderBy('created_at', 'asc')
+                    ->cursor() as $log
+            ) {
+                if ($prevLog !== null) {
                     $gpsDistance += $this->getDistanceInMeters(
-                        $logs[$i - 1]->latitude,
-                        $logs[$i - 1]->longitude,
-                        $logs[$i]->latitude,
-                        $logs[$i]->longitude
+                        $prevLog->latitude,
+                        $prevLog->longitude,
+                        $log->latitude,
+                        $log->longitude
                     );
                 }
+                $prevLog = $log;
             }
 
             $gpsKm = $gpsDistance / 1000;

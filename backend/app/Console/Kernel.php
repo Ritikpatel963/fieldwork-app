@@ -12,8 +12,13 @@ class Kernel extends ConsoleKernel
      */
     protected function schedule(Schedule $schedule): void
     {
-        $schedule->command('attendance:auto-close-days')->dailyAt('23:59');
-        $schedule->command('leaves:accrue-monthly')->monthlyOn(1, '00:01');
+        $schedule->command('attendance:auto-close-days')
+            ->dailyAt('23:59')
+            ->timezone('Asia/Kolkata');
+
+        $schedule->command('leaves:accrue-monthly')
+            ->monthlyOn(1, '00:01')
+            ->timezone('Asia/Kolkata');
     }
 
     /**

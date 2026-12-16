@@ -102,10 +102,10 @@ export default function FarmerListScreen() {
     []
   );
 
-  // Initial load
+  // Initial load & silent background refresh on refocus
   useFocusEffect(
     useCallback(() => {
-      loadFarmers(1, queryRef.current, false);
+      loadFarmers(1, queryRef.current, !isInitialMount.current);
       isInitialMount.current = false;
     }, [loadFarmers])
   );

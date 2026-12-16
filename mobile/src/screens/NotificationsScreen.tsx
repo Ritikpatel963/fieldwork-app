@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useRef } from "react";
 import {
   View,
   Text,
@@ -33,25 +33,40 @@ export default function NotificationsScreen() {
 
   const [notifications, setNotifications] = useState<InAppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState<number>(0);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const hasLoadedOnceRef = useRef(false);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (pageToLoad = 1, isRefresh = false) => {
+    if (pageToLoad === 1) {
+      if (!isRefresh && !hasLoadedOnceRef.current) setLoading(true);
+    } else {
+      setLoadingMore(true);
+    }
     try {
-      const res = await fetchNotifications();
-      setNotifications(res.notifications);
+      const res = await fetchNotifications({ page: pageToLoad, per_page: 20 });
+      setNotifications((prev) =>
+        pageToLoad === 1 ? res.notifications : [...prev, ...res.notifications],
+      );
       setUnreadCount(res.unreadCount);
+      setHasMore(res.hasMore);
+      setPage(pageToLoad);
+      hasLoadedOnceRef.current = true;
     } catch (e) {
       console.log("[NotificationsScreen] Load error:", e);
     } finally {
       setLoading(false);
+      setLoadingMore(false);
       setRefreshing(false);
     }
   }, []);
 
   useFocusEffect(
     useCallback(() => {
-      loadData();
+      loadData(1, hasLoadedOnceRef.current);
     }, [loadData])
   );
 
@@ -205,12 +220,28 @@ export default function NotificationsScreen() {
             { paddingBottom: Math.max(insets.bottom, 20) + 20 },
           ]}
           showsVerticalScrollIndicator={false}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={5}
+          onEndReached={() => {
+            if (!loading && !loadingMore && hasMore) {
+              loadData(page + 1);
+            }
+          }}
+          onEndReachedThreshold={0.4}
+          ListFooterComponent={
+            loadingMore ? (
+              <View style={{ paddingVertical: 14, alignItems: "center" }}>
+                <ActivityIndicator size="small" color={PURPLE} />
+              </View>
+            ) : null
+          }
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => {
                 setRefreshing(true);
-                loadData();
+                loadData(1, true);
               }}
               colors={[PURPLE]}
             />

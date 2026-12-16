@@ -122,16 +122,34 @@ class VisitController extends Controller
 
         $visits = $query->paginate(20)->withQueryString();
 
+        // Calculate total visit count for each unique party/farmer
+        $visitCounts = [];
+        foreach ($visits as $visit) {
+            $isFarmer = $visit->isFarmerVisit();
+            $entityId = $isFarmer ? $visit->farmer_id : $visit->party_id;
+            $entityType = $isFarmer ? 'farmer' : 'party';
+            $key = "{$entityType}_{$entityId}";
+            
+            if (!isset($visitCounts[$key]) && $entityId) {
+                $visitCounts[$key] = Visit::where($isFarmer ? 'farmer_id' : 'party_id', $entityId)->count();
+            }
+        }
+
         if ($request->ajax() || $request->wantsJson()) {
             return response()->json([
                 'success' => true,
-                'records' => $visits->map(function ($visit) {
+                'records' => $visits->map(function ($visit) use ($visitCounts) {
                     $isFarmer = $visit->isFarmerVisit();
                     $destLat = $isFarmer ? $visit->farmer?->latitude : $visit->party?->latitude;
                     $destLng = $isFarmer ? $visit->farmer?->longitude : $visit->party?->longitude;
                     $destName = $isFarmer ? ($visit->farmer?->name ?? 'Unknown Farmer') : ($visit->party?->name ?? '—');
                     $destCode = $isFarmer ? ($visit->farmer?->farmer_code ?? '') : ($visit->party?->party_code ?? '');
                     $destArea = $isFarmer ? ($visit->farmer?->area?->name ?? '') : ($visit->party?->city ?? '');
+                    
+                    $entityId = $isFarmer ? $visit->farmer_id : $visit->party_id;
+                    $entityType = $isFarmer ? 'farmer' : 'party';
+                    $key = "{$entityType}_{$entityId}";
+                    $totalVisits = $visitCounts[$key] ?? 0;
 
                     $distMeters = $this->calculateDistanceInMeters(
                         $visit->check_in_lat,
@@ -150,6 +168,7 @@ class VisitController extends Controller
                         'party_lat'      => $destLat,
                         'party_lng'      => $destLng,
                         'entity_area'    => $destArea,
+                        'total_visits'   => $totalVisits,
                         'user_name'      => $visit->user ? $visit->user->name_with_role : 'Unknown',
                         'check_in_time'  => $visit->check_in_time ? $visit->check_in_time->format('d M Y, h:i A') : 'Pending',
                         'check_in_lat'   => $visit->check_in_lat,
@@ -181,7 +200,7 @@ class VisitController extends Controller
             ->orderBy('name')
             ->get();
 
-        return view('admin.visits.index', compact('visits', 'employees'));
+        return view('admin.visits.index', compact('visits', 'employees', 'visitCounts'));
     }
 
     /**

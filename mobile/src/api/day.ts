@@ -3,9 +3,18 @@
  * Manages the day lifecycle: start, status check, end.
  * POST/GET /api/day/*
  */
-import { API_BASE_URL, API_PREFIX } from "./config";
-import { requestJson } from "./http";
-import { getAuthToken } from "../auth/tokenStore";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { requestFormData, requestJson } from "./http";
+
+const DAY_STATUS_CACHE_KEY = "fieldwork_day_status_cache";
+
+function getLocalDateKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
 
 export type DayStartData = {
   id: number;
@@ -46,6 +55,50 @@ export async function getDayStatus(): Promise<DayStatusResponse> {
   return requestJson<DayStatusResponse>("/day/status");
 }
 
+export async function getCachedDayStatus(
+  userId?: number | null,
+): Promise<DayStatusResponse | null> {
+  if (!userId) return null;
+  try {
+    const raw = await AsyncStorage.getItem(DAY_STATUS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      userId: number;
+      date: string;
+      status: DayStatusResponse;
+    };
+    if (parsed.userId !== userId || parsed.date !== getLocalDateKey()) {
+      return null;
+    }
+    return parsed.status;
+  } catch {
+    return null;
+  }
+}
+
+export async function setCachedDayStatus(
+  userId: number | null | undefined,
+  status: DayStatusResponse,
+): Promise<void> {
+  if (!userId) return;
+  try {
+    await AsyncStorage.setItem(
+      DAY_STATUS_CACHE_KEY,
+      JSON.stringify({
+        userId,
+        date: getLocalDateKey(),
+        status,
+      }),
+    );
+  } catch {}
+}
+
+export async function clearCachedDayStatus(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(DAY_STATUS_CACHE_KEY);
+  } catch {}
+}
+
 /**
  * POST /api/day/start — submit Day Start form.
  * Uses FormData to support image upload.
@@ -66,9 +119,6 @@ export async function submitDayStart(payload: {
   visit_place?: string;
   remarks?: string;
 }): Promise<DayStartResponse> {
-  const token = await getAuthToken();
-  const url = `${API_BASE_URL}${API_PREFIX}/day/start`;
-
   const form = new FormData();
   form.append("tour_purpose_id", String(payload.tour_purpose_id));
   form.append("tour_type_id", String(payload.tour_type_id));
@@ -106,42 +156,7 @@ export async function submitDayStart(payload: {
     } as any);
   }
 
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${token ?? ""}`,
-        // Do NOT set Content-Type — let fetch set it for FormData
-      },
-      body: form,
-    });
-  } catch (netErr: any) {
-    const error: any = new Error("Network error: Unable to connect to server. Please check your internet connection.");
-    error.status = 0;
-    throw error;
-  }
-
-  const data = await res.json().catch(() => null);
-
-  if (!res.ok) {
-    let msg = data?.message;
-    if (data?.errors && typeof data.errors === "object") {
-      const keys = Object.keys(data.errors);
-      if (keys.length > 0) {
-        const val = data.errors[keys[0]];
-        if (Array.isArray(val) && val.length > 0) msg = val[0];
-        else if (typeof val === "string") msg = val;
-      }
-    }
-    const error: any = new Error(msg ?? `Request failed: ${res.status}`);
-    error.status = res.status;
-    error.errors = data?.errors;
-    throw error;
-  }
-
-  return data as DayStartResponse;
+  return requestFormData<DayStartResponse>("/day/start", form);
 }
 
 /**
@@ -156,9 +171,6 @@ export async function submitDayEnd(payload: {
   total_sales?: string | number;
   total_collection?: string | number;
 }): Promise<{ success: boolean; message: string }> {
-  const token = await getAuthToken();
-  const url = `${API_BASE_URL}${API_PREFIX}/day/end`;
-
   const form = new FormData();
   if (payload.closing_km) form.append("closing_km", payload.closing_km);
   if (payload.remarks) form.append("remarks", payload.remarks);
@@ -185,39 +197,5 @@ export async function submitDayEnd(payload: {
     } as any);
   }
 
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${token ?? ""}`,
-      },
-      body: form,
-    });
-  } catch (netErr: any) {
-    const error: any = new Error("Network error: Unable to connect to server. Please check your internet connection.");
-    error.status = 0;
-    throw error;
-  }
-
-  const data = await res.json().catch(() => null);
-
-  if (!res.ok) {
-    let msg = data?.message;
-    if (data?.errors && typeof data.errors === "object") {
-      const keys = Object.keys(data.errors);
-      if (keys.length > 0) {
-        const val = data.errors[keys[0]];
-        if (Array.isArray(val) && val.length > 0) msg = val[0];
-        else if (typeof val === "string") msg = val;
-      }
-    }
-    const error: any = new Error(msg ?? `Request failed: ${res.status}`);
-    error.status = res.status;
-    error.errors = data?.errors;
-    throw error;
-  }
-
-  return data;
+  return requestFormData<{ success: boolean; message: string }>("/day/end", form);
 }

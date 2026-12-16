@@ -1,10 +1,11 @@
 import { MaterialCommunityIcons, MaterialIcons } from "@expo/vector-icons";
 import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,7 +15,12 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import CachedImage from "../components/CachedImage";
 
-import { getDayStatus, type DayStartData } from "../api/day";
+import {
+  getCachedDayStatus,
+  getDayStatus,
+  setCachedDayStatus,
+  type DayStartData,
+} from "../api/day";
 import { fetchUnreadCount, subscribeUnreadCount } from "../api/notifications";
 import { getApprovalCounts, type ApprovalCounts } from "../api/approvals";
 import { useAuth } from "../auth/AuthContext";
@@ -39,8 +45,80 @@ export default function DashboardScreen() {
   const [dayActive, setDayActive] = useState(false);
   const [dayCompleted, setDayCompleted] = useState(false);
   const [todayDayStart, setTodayDayStart] = useState<DayStartData | null>(null);
+  const [dayStatusLoading, setDayStatusLoading] = useState(true);
+  const [dayStatusKnown, setDayStatusKnown] = useState(false);
+  const [dayStatusError, setDayStatusError] = useState<string | null>(null);
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
   const [approvalCounts, setApprovalCounts] = useState<ApprovalCounts | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const applyDayStatus = useCallback((res: { day_started: boolean; data: DayStartData | null }) => {
+    if (res.day_started && res.data) {
+      setTodayDayStart(res.data);
+      if (res.data.end_time) {
+        setDayCompleted(true);
+        setDayActive(false);
+      } else {
+        setDayActive(true);
+        setDayCompleted(false);
+      }
+    } else {
+      setTodayDayStart(null);
+      setDayActive(false);
+      setDayCompleted(false);
+    }
+    setDayStatusKnown(true);
+  }, []);
+
+  const refreshDashboard = useCallback(async () => {
+    setDayStatusLoading(true);
+
+    // Load cached day status for today first so UI never flashes DAY START offline
+    const cached = await getCachedDayStatus(user?.id);
+    if (mountedRef.current && cached?.success) {
+      applyDayStatus(cached);
+    }
+
+    fetchUnreadCount()
+      .then((count) => {
+        if (mountedRef.current) setUnreadNotifCount(count);
+      })
+      .catch(() => {});
+
+    getApprovalCounts()
+      .then((res) => {
+        if (mountedRef.current && res.success && res.data) {
+          setApprovalCounts(res.data);
+        }
+      })
+      .catch(() => {});
+
+    try {
+      const res = await getDayStatus();
+      if (!mountedRef.current) return;
+      if (res.success) {
+        applyDayStatus(res);
+        setDayStatusError(null);
+        await setCachedDayStatus(user?.id, res);
+      }
+    } catch (err: any) {
+      if (!mountedRef.current) return;
+      setDayStatusError(
+        err?.message ?? "Unable to sync today's day status. Please check your connection.",
+      );
+    } finally {
+      if (mountedRef.current) {
+        setDayStatusLoading(false);
+      }
+    }
+  }, [applyDayStatus, user?.id]);
 
   // Sync real-time count updates
   useEffect(() => {
@@ -50,53 +128,22 @@ export default function DashboardScreen() {
     return unsubscribe;
   }, []);
 
-  // Fetch day status & unread notification count & approval counts when screen comes into focus
+  // Fetch day status & counts when screen comes into focus
   useFocusEffect(
     useCallback(() => {
-      let isActive = true;
-      
-      // Fetch unread notifications
-      fetchUnreadCount()
-        .then((count) => {
-          if (isActive) setUnreadNotifCount(count);
-        })
-        .catch(() => {});
-
-      // Fetch approval counts for managers / VPs
-      getApprovalCounts()
-        .then((res) => {
-          if (isActive && res.success && res.data) {
-            setApprovalCounts(res.data);
-          }
-        })
-        .catch(() => {});
-
-      getDayStatus()
-        .then((res) => {
-          if (isActive && res.success) {
-            if (res.day_started && res.data) {
-              setTodayDayStart(res.data);
-              // If end_time is set, the day is completed
-              if (res.data.end_time) {
-                setDayCompleted(true);
-                setDayActive(false);
-              } else {
-                setDayActive(true);
-                setDayCompleted(false);
-              }
-            } else {
-              setTodayDayStart(null);
-              setDayActive(false);
-              setDayCompleted(false);
-            }
-          }
-        })
-        .catch(console.error);
-      return () => {
-        isActive = false;
-      };
-    }, []),
+      refreshDashboard();
+    }, [refreshDashboard]),
   );
+
+  // Also refresh when app returns to foreground (e.g. evening resume without screen switch)
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        refreshDashboard();
+      }
+    });
+    return () => sub.remove();
+  }, [refreshDashboard]);
 
   // ── Logout handler ──────────────────────────────────────────────────────────
   function handleLogout() {
@@ -278,18 +325,26 @@ export default function DashboardScreen() {
           <TouchableOpacity
             style={[
               styles.dayStartBtn,
-              dayActive && {
+              !dayStatusKnown && {
+                backgroundColor: "#64748B",
+                shadowColor: "#64748B",
+              },
+              dayStatusKnown && dayActive && {
                 backgroundColor: "#F59E0B",
                 shadowColor: "#F59E0B",
               }, // Orange for Day End
-              dayCompleted && {
+              dayStatusKnown && dayCompleted && {
                 backgroundColor: "#10B981",
                 shadowColor: "#10B981",
               }, // Green for completed
             ]}
             activeOpacity={0.85}
-            disabled={dayCompleted}
+            disabled={(!dayStatusKnown && dayStatusLoading) || (dayStatusKnown && dayCompleted)}
             onPress={() => {
+              if (!dayStatusKnown) {
+                refreshDashboard();
+                return;
+              }
               if (dayActive) {
                 navigation.navigate("DayEnd");
               } else {
@@ -297,26 +352,50 @@ export default function DashboardScreen() {
               }
             }}
           >
-            <MaterialCommunityIcons
-              name={
-                dayCompleted
-                  ? "check-circle-outline"
-                  : dayActive
-                    ? "weather-night"
-                    : "weather-sunny"
-              }
-              size={22}
-              color="#fff"
-            />
+            {!dayStatusKnown && dayStatusLoading ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <MaterialCommunityIcons
+                name={
+                  !dayStatusKnown
+                    ? "refresh"
+                    : dayCompleted
+                      ? "check-circle-outline"
+                      : dayActive
+                        ? "weather-night"
+                        : "weather-sunny"
+                }
+                size={22}
+                color="#fff"
+              />
+            )}
             <Text style={styles.dayStartText}>
-              {dayCompleted
-                ? `DAY\nDONE`
-                : dayActive
-                  ? `DAY\nEND`
-                  : `DAY\nSTART`}
+              {!dayStatusKnown
+                ? dayStatusLoading
+                  ? `SYNCING\nSTATUS`
+                  : `RETRY\nSYNC`
+                : dayCompleted
+                  ? `DAY\nDONE`
+                  : dayActive
+                    ? `DAY\nEND`
+                    : `DAY\nSTART`}
             </Text>
           </TouchableOpacity>
         </View>
+
+        {Boolean(dayStatusError) && (
+          <TouchableOpacity
+            style={styles.syncErrorBanner}
+            activeOpacity={0.8}
+            onPress={refreshDashboard}
+          >
+            <MaterialCommunityIcons name="alert-circle-outline" size={18} color="#B45309" />
+            <Text style={styles.syncErrorText}>
+              {dayStatusError} Tap to retry.
+            </Text>
+            <MaterialCommunityIcons name="refresh" size={18} color="#B45309" />
+          </TouchableOpacity>
+        )}
 
         {/* ── Active Tour Plan Summary Card ── */}
         {todayDayStart && (
@@ -944,5 +1023,23 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
     color: "#0F172A",
+  },
+  syncErrorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#FEF3C7",
+    borderWidth: 1,
+    borderColor: "#FCD34D",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  syncErrorText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#92400E",
   },
 });

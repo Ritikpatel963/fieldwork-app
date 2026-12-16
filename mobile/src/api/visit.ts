@@ -1,6 +1,4 @@
-import { requestJson } from "./http";
-import { API_BASE_URL, API_PREFIX } from "./config";
-import { getAuthToken } from "../auth/tokenStore";
+import { requestFormData, requestJson } from "./http";
 
 export type Visit = {
   id: number;
@@ -77,9 +75,6 @@ export async function checkIn(payload: {
   purpose?: string;
   notes?: string;
 }): Promise<{ success: boolean; data: Visit; message: string }> {
-  const token = await getAuthToken();
-  const url = `${API_BASE_URL}${API_PREFIX}/visits/check-in`;
-
   const form = new FormData();
   if (payload.farmer_id || payload.visit_type === "farmer") {
     form.append("visit_type", "farmer");
@@ -104,25 +99,7 @@ export async function checkIn(payload: {
     } as any);
   }
 
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      Authorization: `Bearer ${token ?? ""}`,
-    },
-    body: form,
-  });
-
-  const data = await res.json().catch(() => null);
-
-  if (!res.ok) {
-    const error: any = new Error(data?.message ?? `Request failed: ${res.status}`);
-    error.status = res.status;
-    error.errors = data?.errors;
-    throw error;
-  }
-
-  return data as { success: boolean; data: Visit; message: string };
+  return requestFormData<{ success: boolean; data: Visit; message: string }>("/visits/check-in", form);
 }
 
 export async function checkOut(

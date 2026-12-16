@@ -15,7 +15,7 @@ import { useAuth } from "../auth/AuthContext";
 
 export default function LoginScreen() {
   const insets = useSafeAreaInsets();
-  const { login } = useAuth();
+  const { login, error: authError } = useAuth();
   const passwordRef = useRef<TextInput>(null);
 
   const [email, setEmail] = useState("");
@@ -56,6 +56,13 @@ export default function LoginScreen() {
             <Text style={styles.cardTitle}>Welcome Back</Text>
             <Text style={styles.cardSubtitle}>Sign in to your account</Text>
           </View>
+
+          {Boolean(authError) && (
+            <View style={styles.errorBox}>
+              <MaterialIcons name="error-outline" size={18} color="#B91C1C" />
+              <Text style={styles.errorBoxText}>{authError}</Text>
+            </View>
+          )}
 
           <View style={styles.fieldGroup}>
             <Text style={styles.label}>Email Address</Text>
@@ -237,5 +244,23 @@ const styles = StyleSheet.create({
     textAlign: "center",
     color: "#9ca3af",
     fontSize: 12,
+  },
+  errorBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#FEF2F2",
+    borderWidth: 1,
+    borderColor: "#FECACA",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  errorBoxText: {
+    flex: 1,
+    color: "#B91C1C",
+    fontSize: 12,
+    fontWeight: "600",
   },
 });

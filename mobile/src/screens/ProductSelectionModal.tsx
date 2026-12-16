@@ -1,11 +1,10 @@
 import { MaterialIcons, MaterialCommunityIcons } from "@expo/vector-icons";
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useState, useMemo, useCallback } from "react";
 import {
-  Keyboard,
+  FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -124,8 +123,10 @@ export default function ProductSelectionModal({
             ) : null}
           </View>
 
-          <ScrollView
+          <FlatList
             style={{ flex: 1 }}
+            data={filteredProducts}
+            keyExtractor={(item) => String(item.id)}
             contentContainerStyle={[
               styles.list,
               { paddingBottom: Math.max(insets.bottom, 14) + 90 },
@@ -133,8 +134,10 @@ export default function ProductSelectionModal({
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}
-          >
-            {filteredProducts.map((product) => {
+            initialNumToRender={15}
+            maxToRenderPerBatch={15}
+            windowSize={5}
+            renderItem={({ item: product }) => {
               const isExpanded = expandedProductId === product.id;
               const productSelectedQty = product.units.reduce(
                 (acc, u) => acc + (quantities[`${product.id}-${u.id}`] || 0),
@@ -149,7 +152,7 @@ export default function ProductSelectionModal({
               );
 
               return (
-                <View key={product.id} style={styles.productCard}>
+                <View style={styles.productCard}>
                   <TouchableOpacity
                     style={styles.productHeader}
                     onPress={() =>
@@ -250,8 +253,8 @@ export default function ProductSelectionModal({
                   )}
                 </View>
               );
-            })}
-          </ScrollView>
+            }}
+          />
 
           <View
             style={[

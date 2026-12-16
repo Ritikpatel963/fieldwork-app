@@ -17,14 +17,32 @@ class NotificationController extends Controller
     {
         $userId = $request->user()->id;
 
-        $notifications = UserNotification::where('user_id', $userId)
-            ->orderBy('created_at', 'desc')
-            ->limit(50)
-            ->get();
+        $query = UserNotification::where('user_id', $userId)
+            ->orderBy('created_at', 'desc');
 
         $unreadCount = UserNotification::where('user_id', $userId)
             ->where('is_read', false)
             ->count();
+
+        if ($request->has('page') || $request->has('per_page')) {
+            $perPage = max(1, min(50, (int) $request->input('per_page', 20)));
+            $paginated = $query->paginate($perPage);
+
+            return response()->json([
+                'success'      => true,
+                'unread_count' => $unreadCount,
+                'data'         => $paginated->items(),
+                'pagination'   => [
+                    'current_page' => $paginated->currentPage(),
+                    'last_page'    => $paginated->lastPage(),
+                    'per_page'     => $paginated->perPage(),
+                    'total'        => $paginated->total(),
+                    'has_more'     => $paginated->hasMorePages(),
+                ],
+            ]);
+        }
+
+        $notifications = $query->limit(50)->get();
 
         return response()->json([
             'success'      => true,

@@ -9,6 +9,7 @@ import { AlertModalProvider } from "./src/context/AlertModalContext";
 import RootNavigator from "./src/navigation/RootNavigator";
 import { navigationRef, navigateToNotificationTarget } from "./src/navigation/navigationRef";
 import { fetchUnreadCount } from "./src/api/notifications";
+import { getDayStatus } from "./src/api/day";
 import { LocationTrackingService } from "./src/services/LocationTrackingService";
 import { getAuthToken } from "./src/auth/tokenStore";
 
@@ -21,8 +22,14 @@ import { getAuthToken } from "./src/auth/tokenStore";
  */
 export default function App() {
   useEffect(() => {
-    // 1. Initial badge sync
-    fetchUnreadCount().catch(() => {});
+    // 1. Initial badge sync (only if logged in)
+    getAuthToken()
+      .then((token) => {
+        if (token) {
+          fetchUnreadCount().catch(() => {});
+        }
+      })
+      .catch(() => {});
 
     // 2. Foreground notification listener
     const notificationSubscription = Notifications.addNotificationReceivedListener(
@@ -73,16 +80,9 @@ export default function App() {
         try {
           const token = await getAuthToken();
           if (!token) return; // Not logged in
-          
-          const response = await fetch(`${process.env.EXPO_PUBLIC_API_URL}/day/status`, {
-            headers: {
-              'Accept': 'application/json',
-              'Authorization': `Bearer ${token}`,
-            },
-          });
-          const data = await response.json();
-          
-          if (data.success && data.day_start && !data.day_end) {
+
+          const data = await getDayStatus();
+          if (data.success && data.day_started && data.data && !data.data.end_time) {
             // Day Start is active in backend but local flag missing (e.g. after logout/login)
             console.log("🔄 [App] Day Start active in backend - restarting tracking");
             await LocationTrackingService.startTracking();

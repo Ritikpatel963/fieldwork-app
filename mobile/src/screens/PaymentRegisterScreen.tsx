@@ -1,7 +1,7 @@
 import { MaterialCommunityIcons, MaterialIcons } from "@expo/vector-icons";
 import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -37,56 +37,100 @@ export default function PaymentRegisterScreen() {
   const navigation = useNavigation<Nav>();
 
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [totalPayments, setTotalPayments] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
-  const fetchPayments = useCallback(async (isRefresh = false) => {
-    if (!isRefresh) setLoading(true);
-    try {
-      const res = await getMyCollections(statusFilter !== "all" ? statusFilter : undefined);
-      if (res && res.data) {
-        setPayments(res.data);
+  const reqIdRef = useRef(0);
+  const isInitialMountRef = useRef(true);
+  const queryRef = useRef(searchQuery);
+  queryRef.current = searchQuery;
+  const statusRef = useRef(statusFilter);
+  statusRef.current = statusFilter;
+
+  const fetchPayments = useCallback(
+    async (
+      pageToLoad = 1,
+      status = "all",
+      search = "",
+      isRefresh = false,
+    ) => {
+      const reqId = ++reqIdRef.current;
+      if (pageToLoad === 1) {
+        if (!isRefresh) setLoading(true);
+      } else {
+        setLoadingMore(true);
       }
-    } catch (err) {
-      console.warn("Failed to fetch payments", err);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [statusFilter]);
+      try {
+        const res = await getMyCollections({
+          status: status !== "all" ? status : undefined,
+          page: pageToLoad,
+          per_page: 20,
+          search: search.trim() || undefined,
+        });
+        if (reqId !== reqIdRef.current) return;
+        if (res && res.data) {
+          setPayments((prev) =>
+            pageToLoad === 1 ? res.data : [...prev, ...res.data],
+          );
+          setPage(res.current_page ?? pageToLoad);
+          setHasMore(Boolean(res.has_more));
+          setTotalPayments(res.total ?? res.data.length);
+        }
+      } catch (err) {
+        console.warn("Failed to fetch payments", err);
+      } finally {
+        if (reqId === reqIdRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    fetchPayments(1, "all", "");
+    isInitialMountRef.current = false;
+  }, [fetchPayments]);
+
+  useEffect(() => {
+    if (isInitialMountRef.current) return;
+    const timer = setTimeout(() => {
+      fetchPayments(1, statusFilter, searchQuery);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchQuery, statusFilter, fetchPayments]);
 
   useFocusEffect(
     useCallback(() => {
-      fetchPayments();
-    }, [fetchPayments])
+      if (isInitialMountRef.current) return;
+      fetchPayments(1, statusRef.current, queryRef.current, true);
+    }, [fetchPayments]),
   );
 
   const onRefresh = () => {
     setRefreshing(true);
-    fetchPayments(true);
+    fetchPayments(1, statusFilter, searchQuery, true);
   };
 
-  const filteredPayments = useMemo(() => {
-    return payments.filter((item) => {
-      const q = searchQuery.trim().toLowerCase();
-      const matchesSearch =
-        !q ||
-        item.receipt_no.toLowerCase().includes(q) ||
-        (item.reference_number && item.reference_number.toLowerCase().includes(q)) ||
-        (item.party?.name && item.party.name.toLowerCase().includes(q));
+  const handleLoadMore = () => {
+    if (!loading && !loadingMore && hasMore) {
+      fetchPayments(page + 1, statusFilter, searchQuery);
+    }
+  };
 
-      const matchesStatus =
-        statusFilter === "all" || item.status.toLowerCase() === statusFilter.toLowerCase();
-
-      return matchesSearch && matchesStatus;
-    }).sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
-  }, [payments, searchQuery, statusFilter]);
+  const filteredPayments = payments;
 
   const counts = useMemo(() => {
     return {
-      all: payments.length,
+      all: statusFilter === "all" ? totalPayments : payments.length,
       pending: payments.filter((p) => (p.status || "pending").toLowerCase() === "pending").length,
       confirmed: payments.filter((p) => {
         const s = (p.status || "").toLowerCase();
@@ -94,7 +138,7 @@ export default function PaymentRegisterScreen() {
       }).length,
       rejected: payments.filter((p) => (p.status || "").toLowerCase() === "rejected").length,
     };
-  }, [payments]);
+  }, [payments, statusFilter, totalPayments]);
 
   const totalAmount = useMemo(() => {
     return filteredPayments.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
@@ -106,7 +150,7 @@ export default function PaymentRegisterScreen() {
       .reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
   }, [filteredPayments]);
 
-  const renderPaymentItem = ({ item }: { item: PaymentRecord }) => {
+  const renderPaymentItem = useCallback(({ item }: { item: PaymentRecord }) => {
     const isConfirmed = item.status === "confirmed";
     const isRejected = item.status === "rejected";
 
@@ -187,7 +231,7 @@ export default function PaymentRegisterScreen() {
         </View>
       </View>
     );
-  };
+  }, []);
 
   return (
     <View style={styles.container}>
@@ -264,7 +308,7 @@ export default function PaymentRegisterScreen() {
         {/* Stats banner */}
         <View style={styles.statsCard}>
           <View style={styles.statsCol}>
-            <Text style={styles.statsNumber}>{filteredPayments.length}</Text>
+            <Text style={styles.statsNumber}>{totalPayments}</Text>
             <Text style={styles.statsLabel}>Total Entries</Text>
           </View>
           <View style={styles.statsDivider} />
@@ -295,6 +339,18 @@ export default function PaymentRegisterScreen() {
           keyExtractor={(item) => item.id.toString()}
           renderItem={renderPaymentItem}
           contentContainerStyle={styles.listContent}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={5}
+          onEndReached={handleLoadMore}
+          onEndReachedThreshold={0.4}
+          ListFooterComponent={
+            loadingMore ? (
+              <View style={{ paddingVertical: 14, alignItems: "center" }}>
+                <ActivityIndicator size="small" color="#7367F0" />
+              </View>
+            ) : null
+          }
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#7367F0"]} />
           }

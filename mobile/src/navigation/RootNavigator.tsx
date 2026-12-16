@@ -19,6 +19,7 @@ import { createNativeStackNavigator } from "@react-navigation/native-stack";
 
 import { useAuth } from "../auth/AuthContext";
 import AppBottomBar from "../components/AppBottomBar";
+import NetworkStatusBanner from "../components/NetworkStatusBanner";
 
 // Screens
 import CalendarScreen from "../screens/CalendarScreen";
@@ -238,19 +239,24 @@ export default function RootNavigator() {
   const { user, isLoading } = useAuth();
 
   return (
-    <RootStack.Navigator
-      screenOptions={{ headerShown: false, animation: "fade" }}
-    >
-      {isLoading ? (
-        // Show splash while restoring session
-        <RootStack.Screen name="Splash" component={SplashScreen} />
-      ) : user ? (
-        // Logged in → app screens
-        <RootStack.Screen name="App" component={AppNavigator} />
-      ) : (
-        // Not logged in → auth screens
-        <RootStack.Screen name="Auth" component={AuthNavigator} />
-      )}
-    </RootStack.Navigator>
+    <View style={{ flex: 1 }}>
+      <NetworkStatusBanner visible={!isLoading} />
+      <View style={{ flex: 1 }}>
+        <RootStack.Navigator
+          screenOptions={{ headerShown: false, animation: "fade" }}
+        >
+          {isLoading ? (
+            // Show splash while restoring session
+            <RootStack.Screen name="Splash" component={SplashScreen} />
+          ) : user ? (
+            // Logged in → app screens
+            <RootStack.Screen name="App" component={AppNavigator} />
+          ) : (
+            // Not logged in → auth screens
+            <RootStack.Screen name="Auth" component={AuthNavigator} />
+          )}
+        </RootStack.Navigator>
+      </View>
+    </View>
   );
 }

@@ -55,7 +55,12 @@ class OrderController extends Controller
 
         if ($request->filled('search')) {
             $search = trim($request->search);
-            $query->where('order_no', 'LIKE', "%{$search}%");
+            $query->where(function ($q) use ($search) {
+                $q->where('order_no', 'LIKE', "%{$search}%")
+                  ->orWhereHas('party', function ($pq) use ($search) {
+                      $pq->where('name', 'LIKE', "%{$search}%");
+                  });
+            });
         }
 
         $query->orderBy('created_at', 'desc');

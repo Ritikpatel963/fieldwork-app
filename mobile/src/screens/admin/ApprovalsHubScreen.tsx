@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   Modal,
   Platform,
   RefreshControl,
@@ -971,24 +972,28 @@ export default function ApprovalsHubScreen() {
               </Text>
             </View>
           ) : (
-            <ScrollView
-              style={styles.tableVerticalScroll}
-              contentContainerStyle={{ flexGrow: 1, paddingBottom: 10 }}
-              refreshControl={
-                <RefreshControl
-                  refreshing={dsRefreshing}
-                  onRefresh={() => {
-                    loadCounts();
-                    fetchDayStarts(dsPage, dsStatus, debouncedSearch, selectedUserId, dsPerPage, true);
-                  }}
-                  colors={[PURPLE]}
-                  tintColor={PURPLE}
-                />
-              }
-            >
-              <ScrollView horizontal showsHorizontalScrollIndicator={true} style={styles.tableHorizontalScroll}>
-                <View>
-                  {/* Table Header */}
+            <ScrollView horizontal showsHorizontalScrollIndicator={true} style={styles.tableHorizontalScroll}>
+              <FlatList
+                data={dayStarts}
+                keyExtractor={(item) => String(item.id)}
+                style={styles.tableVerticalScroll}
+                contentContainerStyle={{ flexGrow: 1, paddingBottom: 10 }}
+                initialNumToRender={12}
+                maxToRenderPerBatch={12}
+                windowSize={5}
+                stickyHeaderIndices={[0]}
+                refreshControl={
+                  <RefreshControl
+                    refreshing={dsRefreshing}
+                    onRefresh={() => {
+                      loadCounts();
+                      fetchDayStarts(dsPage, dsStatus, debouncedSearch, selectedUserId, dsPerPage, true);
+                    }}
+                    colors={[PURPLE]}
+                    tintColor={PURPLE}
+                  />
+                }
+                ListHeaderComponent={
                   <View style={styles.tableHeaderRow}>
                     <Text style={[styles.thCell, { width: 140 }]}>EMPLOYEE</Text>
                     <Text style={[styles.thCell, { width: 95 }]}>DATE</Text>
@@ -999,147 +1004,144 @@ export default function ApprovalsHubScreen() {
                     <Text style={[styles.thCell, { width: 100, textAlign: "center" }]}>STATUS</Text>
                     <Text style={[styles.thCell, { width: 155, textAlign: "center" }]}>ACTIONS</Text>
                   </View>
+                }
+                renderItem={({ item, index }) => {
+                  const totalKm =
+                    item.opening_km !== null && item.closing_km !== null
+                      ? Math.max(0, item.closing_km - item.opening_km)
+                      : null;
 
-                  {/* Table Rows */}
-                  {dayStarts.map((item, index) => {
-                    const totalKm =
-                      item.opening_km !== null && item.closing_km !== null
-                        ? Math.max(0, item.closing_km - item.opening_km)
-                        : null;
+                  return (
+                    <TouchableOpacity
+                      style={[styles.tableRow, index % 2 === 1 && styles.tableRowAlt]}
+                      activeOpacity={0.75}
+                      onPress={() => setSelectedDayStart(item)}
+                    >
+                      {/* Employee Cell */}
+                      <View style={[styles.tdCell, { width: 140 }]}>
+                        <Text style={styles.tdPrimaryText} numberOfLines={1}>
+                          {item.employee_name}
+                        </Text>
+                        <Text style={styles.tdSecondaryText}>
+                          {item.employee_id} • {item.employee_role}
+                        </Text>
+                      </View>
 
-                    return (
-                      <TouchableOpacity
-                        key={item.id}
-                        style={[styles.tableRow, index % 2 === 1 && styles.tableRowAlt]}
-                        activeOpacity={0.75}
-                        onPress={() => setSelectedDayStart(item)}
-                      >
-                        {/* Employee Cell */}
-                        <View style={[styles.tdCell, { width: 140 }]}>
-                          <Text style={styles.tdPrimaryText} numberOfLines={1}>
-                            {item.employee_name}
-                          </Text>
-                          <Text style={styles.tdSecondaryText}>
-                            {item.employee_id} • {item.employee_role}
-                          </Text>
-                        </View>
+                      {/* Date Cell */}
+                      <View style={[styles.tdCell, { width: 95 }]}>
+                        <Text style={styles.tdPrimaryText}>{item.date_formatted}</Text>
+                        <Text style={styles.tdSecondaryText}>{item.start_time || "—"}</Text>
+                      </View>
 
-                        {/* Date Cell */}
-                        <View style={[styles.tdCell, { width: 95 }]}>
-                          <Text style={styles.tdPrimaryText}>{item.date_formatted}</Text>
-                          <Text style={styles.tdSecondaryText}>{item.start_time || "—"}</Text>
-                        </View>
-
-                        {/* Visit / Purpose & Tour Plan Cell */}
-                        <View style={[styles.tdCell, { width: 175 }]}>
-                          <Text style={styles.tdPrimaryText} numberOfLines={1}>
-                            {item.tour_purpose}
-                          </Text>
-                          <Text style={styles.tdSecondaryText} numberOfLines={1}>
-                            {item.visit_place || item.area || item.party_name || "—"}
-                          </Text>
-                          {Boolean(item.remarks) && (
-                            <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2 }}>
-                              <MaterialIcons name="notes" size={12} color="#B45309" />
-                              <Text
-                                style={{
-                                  fontSize: 11,
-                                  color: "#B45309",
-                                  fontWeight: "600",
-                                  flex: 1,
-                                }}
-                                numberOfLines={1}
-                              >
-                                {item.remarks}
-                              </Text>
-                            </View>
-                          )}
-                        </View>
-
-                        {/* Vehicle Cell */}
-                        <View style={[styles.tdCell, { width: 120 }]}>
-                          <Text style={styles.tdPrimaryText} numberOfLines={1}>
-                            {item.vehicle_type || "—"}
-                          </Text>
-                          <Text style={styles.tdSecondaryText} numberOfLines={1}>
-                            {item.vehicle_no || "No Reg"}
-                          </Text>
-                        </View>
-
-                        {/* Distance Cell */}
-                        <View style={[styles.tdCell, { width: 105, alignItems: "flex-end" }]}>
-                          <Text style={[styles.tdPrimaryText, { color: PURPLE, fontWeight: "800" }]}>
-                            {totalKm !== null ? `${totalKm.toFixed(1)} KM` : item.closing_km ? "Done" : "Active"}
-                          </Text>
-                          <Text style={styles.tdSecondaryText}>
-                            {item.opening_km !== null ? `${item.opening_km} st` : "—"}
-                          </Text>
-                        </View>
-
-                        {/* Orders, Sales & Collection Cell */}
-                        <View style={[styles.tdCell, { width: 135, alignItems: "flex-end" }]}>
-                          <Text style={[styles.tdPrimaryText, { color: "#0F766E", fontWeight: "700" }]} numberOfLines={1}>
-                            {item.total_sales_formatted ? `₹${item.total_sales_formatted}` : item.closing_km !== null ? "₹0.00" : "—"}
-                          </Text>
-                          <Text style={styles.tdSecondaryText} numberOfLines={1}>
-                            {item.total_orders !== null && item.total_orders !== undefined ? `${item.total_orders} Ord` : item.closing_km !== null ? "0 Ord" : "Active"}
-                            {" • "}
-                            {item.total_collection_formatted ? `₹${item.total_collection_formatted}` : item.closing_km !== null ? "₹0" : "—"}
-                          </Text>
-                        </View>
-
-                        {/* Status Cell */}
-                        <View style={[styles.tdCell, { width: 100, alignItems: "center" }]}>
-                          {renderStatusPill(item.status)}
-                        </View>
-
-                        {/* Actions Cell */}
-                        <View style={[styles.tdCell, styles.actionCellGroup, { width: 155 }]}>
-                          {item.can_action ? (
-                            <>
-                              <TouchableOpacity
-                                style={[styles.actionMiniBtn, styles.actionMiniApprove]}
-                                activeOpacity={0.8}
-                                onPress={() => openActionDialog("day_start", item.id, "approve", item.employee_name)}
-                              >
-                                <MaterialIcons name="check" size={16} color="#FFFFFF" />
-                              </TouchableOpacity>
-
-                              <TouchableOpacity
-                                style={[styles.actionMiniBtn, styles.actionMiniReject]}
-                                activeOpacity={0.8}
-                                onPress={() => openActionDialog("day_start", item.id, "reject", item.employee_name)}
-                              >
-                                <MaterialIcons name="close" size={16} color="#DC2626" />
-                              </TouchableOpacity>
-                            </>
-                          ) : null}
-
-                          {/* Edit / Adjust Button */}
-                          {item.can_edit && (
-                            <TouchableOpacity
-                              style={[styles.actionMiniBtn, styles.actionMiniEdit]}
-                              activeOpacity={0.8}
-                              onPress={() => openEditDayStart(item)}
+                      {/* Visit / Purpose & Tour Plan Cell */}
+                      <View style={[styles.tdCell, { width: 175 }]}>
+                        <Text style={styles.tdPrimaryText} numberOfLines={1}>
+                          {item.tour_purpose}
+                        </Text>
+                        <Text style={styles.tdSecondaryText} numberOfLines={1}>
+                          {item.visit_place || item.area || item.party_name || "—"}
+                        </Text>
+                        {Boolean(item.remarks) && (
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2 }}>
+                            <MaterialIcons name="notes" size={12} color="#B45309" />
+                            <Text
+                              style={{
+                                fontSize: 11,
+                                color: "#B45309",
+                                fontWeight: "600",
+                                flex: 1,
+                              }}
+                              numberOfLines={1}
                             >
-                              <MaterialIcons name="edit" size={15} color="#7367F0" />
-                            </TouchableOpacity>
-                          )}
+                              {item.remarks}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
 
-                          {/* Info/View Details Button */}
+                      {/* Vehicle Cell */}
+                      <View style={[styles.tdCell, { width: 120 }]}>
+                        <Text style={styles.tdPrimaryText} numberOfLines={1}>
+                          {item.vehicle_type || "—"}
+                        </Text>
+                        <Text style={styles.tdSecondaryText} numberOfLines={1}>
+                          {item.vehicle_no || "No Reg"}
+                        </Text>
+                      </View>
+
+                      {/* Distance Cell */}
+                      <View style={[styles.tdCell, { width: 105, alignItems: "flex-end" }]}>
+                        <Text style={[styles.tdPrimaryText, { color: PURPLE, fontWeight: "800" }]}>
+                          {totalKm !== null ? `${totalKm.toFixed(1)} KM` : item.closing_km ? "Done" : "Active"}
+                        </Text>
+                        <Text style={styles.tdSecondaryText}>
+                          {item.opening_km !== null ? `${item.opening_km} st` : "—"}
+                        </Text>
+                      </View>
+
+                      {/* Orders, Sales & Collection Cell */}
+                      <View style={[styles.tdCell, { width: 135, alignItems: "flex-end" }]}>
+                        <Text style={[styles.tdPrimaryText, { color: "#0F766E", fontWeight: "700" }]} numberOfLines={1}>
+                          {item.total_sales_formatted ? `₹${item.total_sales_formatted}` : item.closing_km !== null ? "₹0.00" : "—"}
+                        </Text>
+                        <Text style={styles.tdSecondaryText} numberOfLines={1}>
+                          {item.total_orders !== null && item.total_orders !== undefined ? `${item.total_orders} Ord` : item.closing_km !== null ? "0 Ord" : "Active"}
+                          {" • "}
+                          {item.total_collection_formatted ? `₹${item.total_collection_formatted}` : item.closing_km !== null ? "₹0" : "—"}
+                        </Text>
+                      </View>
+
+                      {/* Status Cell */}
+                      <View style={[styles.tdCell, { width: 100, alignItems: "center" }]}>
+                        {renderStatusPill(item.status)}
+                      </View>
+
+                      {/* Actions Cell */}
+                      <View style={[styles.tdCell, styles.actionCellGroup, { width: 155 }]}>
+                        {item.can_action ? (
+                          <>
+                            <TouchableOpacity
+                              style={[styles.actionMiniBtn, styles.actionMiniApprove]}
+                              activeOpacity={0.8}
+                              onPress={() => openActionDialog("day_start", item.id, "approve", item.employee_name)}
+                            >
+                              <MaterialIcons name="check" size={16} color="#FFFFFF" />
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                              style={[styles.actionMiniBtn, styles.actionMiniReject]}
+                              activeOpacity={0.8}
+                              onPress={() => openActionDialog("day_start", item.id, "reject", item.employee_name)}
+                            >
+                              <MaterialIcons name="close" size={16} color="#DC2626" />
+                            </TouchableOpacity>
+                          </>
+                        ) : null}
+
+                        {/* Edit / Adjust Button */}
+                        {item.can_edit && (
                           <TouchableOpacity
-                            style={[styles.actionMiniBtn, styles.actionMiniView]}
+                            style={[styles.actionMiniBtn, styles.actionMiniEdit]}
                             activeOpacity={0.8}
-                            onPress={() => setSelectedDayStart(item)}
+                            onPress={() => openEditDayStart(item)}
                           >
-                            <MaterialIcons name="visibility" size={16} color="#4B5563" />
+                            <MaterialIcons name="edit" size={15} color="#7367F0" />
                           </TouchableOpacity>
-                        </View>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </ScrollView>
+                        )}
+
+                        {/* Info/View Details Button */}
+                        <TouchableOpacity
+                          style={[styles.actionMiniBtn, styles.actionMiniView]}
+                          activeOpacity={0.8}
+                          onPress={() => setSelectedDayStart(item)}
+                        >
+                          <MaterialIcons name="visibility" size={16} color="#4B5563" />
+                        </TouchableOpacity>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                }}
+              />
             </ScrollView>
           )
         ) : (
@@ -1158,24 +1160,28 @@ export default function ApprovalsHubScreen() {
               </Text>
             </View>
           ) : (
-            <ScrollView
-              style={styles.tableVerticalScroll}
-              contentContainerStyle={{ flexGrow: 1, paddingBottom: 10 }}
-              refreshControl={
-                <RefreshControl
-                  refreshing={expRefreshing}
-                  onRefresh={() => {
-                    loadCounts();
-                    fetchExpenses(expPage, expStatus, debouncedSearch, selectedUserId, expPerPage, true);
-                  }}
-                  colors={[PURPLE]}
-                  tintColor={PURPLE}
-                />
-              }
-            >
-              <ScrollView horizontal showsHorizontalScrollIndicator={true} style={styles.tableHorizontalScroll}>
-                <View>
-                  {/* Table Header */}
+            <ScrollView horizontal showsHorizontalScrollIndicator={true} style={styles.tableHorizontalScroll}>
+              <FlatList
+                data={expenses}
+                keyExtractor={(item) => String(item.id)}
+                style={styles.tableVerticalScroll}
+                contentContainerStyle={{ flexGrow: 1, paddingBottom: 10 }}
+                initialNumToRender={12}
+                maxToRenderPerBatch={12}
+                windowSize={5}
+                stickyHeaderIndices={[0]}
+                refreshControl={
+                  <RefreshControl
+                    refreshing={expRefreshing}
+                    onRefresh={() => {
+                      loadCounts();
+                      fetchExpenses(expPage, expStatus, debouncedSearch, selectedUserId, expPerPage, true);
+                    }}
+                    colors={[PURPLE]}
+                    tintColor={PURPLE}
+                  />
+                }
+                ListHeaderComponent={
                   <View style={styles.tableHeaderRow}>
                     <Text style={[styles.thCell, { width: 140 }]}>EMPLOYEE</Text>
                     <Text style={[styles.thCell, { width: 95 }]}>DATE</Text>
@@ -1185,134 +1191,129 @@ export default function ApprovalsHubScreen() {
                     <Text style={[styles.thCell, { width: 105, textAlign: "center" }]}>STATUS</Text>
                     <Text style={[styles.thCell, { width: 155, textAlign: "center" }]}>ACTIONS</Text>
                   </View>
+                }
+                renderItem={({ item, index }) => (
+                  <TouchableOpacity
+                    style={[styles.tableRow, index % 2 === 1 && styles.tableRowAlt]}
+                    activeOpacity={0.75}
+                    onPress={() => setSelectedExpense(item)}
+                  >
+                    {/* Employee Cell */}
+                    <View style={[styles.tdCell, { width: 140 }]}>
+                      <Text style={styles.tdPrimaryText} numberOfLines={1}>
+                        {item.employee_name}
+                      </Text>
+                      <Text style={styles.tdSecondaryText}>
+                        {item.employee_id} • {item.employee_role}
+                      </Text>
+                    </View>
 
-                  {/* Table Rows */}
-                  {expenses.map((item, index) => {
-                    return (
+                    {/* Date Cell */}
+                    <View style={[styles.tdCell, { width: 95 }]}>
+                      <Text style={styles.tdPrimaryText}>{item.date_formatted}</Text>
+                      <Text style={styles.tdSecondaryText}>{item.created_at}</Text>
+                    </View>
+
+                    {/* Category Cell */}
+                    <View style={[styles.tdCell, { width: 140 }]}>
+                      <Text style={styles.tdPrimaryText} numberOfLines={1}>
+                        {item.category_name}
+                      </Text>
+                      {item.is_system_generated && (
+                        <Text style={[styles.tdSecondaryText, { color: "#7367F0" }]}>Auto Travel</Text>
+                      )}
+                    </View>
+
+                    {/* Amount Cell */}
+                    <View style={[styles.tdCell, { width: 110, alignItems: "flex-end" }]}>
+                      <Text style={[styles.tdPrimaryText, { color: PURPLE, fontWeight: "800" }]}>
+                        ₹{item.amount_formatted}
+                      </Text>
+                    </View>
+
+                    {/* Bill Photo Thumbnail Cell */}
+                    <View style={[styles.tdCell, { width: 75, alignItems: "center" }]}>
+                      {item.bill_photo_url ? (
+                        <TouchableOpacity
+                          style={styles.tableThumbBtn}
+                          onPress={() =>
+                            openPhotoViewer(item.bill_photo_url, `${item.employee_name} - Expense Bill`)
+                          }
+                        >
+                          <CachedImage source={{ uri: item.bill_photo_url }} style={styles.tableThumbImg} />
+                        </TouchableOpacity>
+                      ) : (
+                        <Text style={styles.tdSecondaryText}>No Bill</Text>
+                      )}
+                    </View>
+
+                    {/* Status Cell */}
+                    <View style={[styles.tdCell, { width: 105, alignItems: "center" }]}>
+                      {renderStatusPill(item.status)}
+                    </View>
+
+                    {/* Actions Cell */}
+                    <View style={[styles.tdCell, styles.actionCellGroup, { width: 155 }]}>
+                      {item.can_temp_approve && (
+                        <TouchableOpacity
+                          style={[styles.actionMiniBtn, styles.actionMiniVerify]}
+                          activeOpacity={0.8}
+                          onPress={() => openActionDialog("expense", item.id, "temp_approve", item.employee_name)}
+                        >
+                          <MaterialIcons name="done" size={16} color="#FFFFFF" />
+                        </TouchableOpacity>
+                      )}
+
+                      {item.can_final_approve && (
+                        <TouchableOpacity
+                          style={[styles.actionMiniBtn, styles.actionMiniApprove]}
+                          activeOpacity={0.8}
+                          onPress={() => openActionDialog("expense", item.id, "final_approve", item.employee_name)}
+                        >
+                          <MaterialIcons name="check" size={16} color="#FFFFFF" />
+                        </TouchableOpacity>
+                      )}
+
+                      {(item.can_temp_approve || item.can_final_approve) && (
+                        <TouchableOpacity
+                          style={[styles.actionMiniBtn, styles.actionMiniReject]}
+                          activeOpacity={0.8}
+                          onPress={() =>
+                            openActionDialog(
+                              "expense",
+                              item.id,
+                              item.can_temp_approve ? "manager_reject" : "reject",
+                              item.employee_name
+                            )
+                          }
+                        >
+                          <MaterialIcons name="close" size={16} color="#DC2626" />
+                        </TouchableOpacity>
+                      )}
+
+                      {/* Edit / Adjust Button */}
+                      {item.can_edit && (
+                        <TouchableOpacity
+                          style={[styles.actionMiniBtn, styles.actionMiniEdit]}
+                          activeOpacity={0.8}
+                          onPress={() => openEditExpense(item)}
+                        >
+                          <MaterialIcons name="edit" size={15} color="#7367F0" />
+                        </TouchableOpacity>
+                      )}
+
+                      {/* Info/View Details Button */}
                       <TouchableOpacity
-                        key={item.id}
-                        style={[styles.tableRow, index % 2 === 1 && styles.tableRowAlt]}
-                        activeOpacity={0.75}
+                        style={[styles.actionMiniBtn, styles.actionMiniView]}
+                        activeOpacity={0.8}
                         onPress={() => setSelectedExpense(item)}
                       >
-                        {/* Employee Cell */}
-                        <View style={[styles.tdCell, { width: 140 }]}>
-                          <Text style={styles.tdPrimaryText} numberOfLines={1}>
-                            {item.employee_name}
-                          </Text>
-                          <Text style={styles.tdSecondaryText}>
-                            {item.employee_id} • {item.employee_role}
-                          </Text>
-                        </View>
-
-                        {/* Date Cell */}
-                        <View style={[styles.tdCell, { width: 95 }]}>
-                          <Text style={styles.tdPrimaryText}>{item.date_formatted}</Text>
-                          <Text style={styles.tdSecondaryText}>{item.created_at}</Text>
-                        </View>
-
-                        {/* Category Cell */}
-                        <View style={[styles.tdCell, { width: 140 }]}>
-                          <Text style={styles.tdPrimaryText} numberOfLines={1}>
-                            {item.category_name}
-                          </Text>
-                          {item.is_system_generated && (
-                            <Text style={[styles.tdSecondaryText, { color: "#7367F0" }]}>Auto Travel</Text>
-                          )}
-                        </View>
-
-                        {/* Amount Cell */}
-                        <View style={[styles.tdCell, { width: 110, alignItems: "flex-end" }]}>
-                          <Text style={[styles.tdPrimaryText, { color: PURPLE, fontWeight: "800" }]}>
-                            ₹{item.amount_formatted}
-                          </Text>
-                        </View>
-
-                        {/* Bill Photo Thumbnail Cell */}
-                        <View style={[styles.tdCell, { width: 75, alignItems: "center" }]}>
-                          {item.bill_photo_url ? (
-                            <TouchableOpacity
-                              style={styles.tableThumbBtn}
-                              onPress={() =>
-                                openPhotoViewer(item.bill_photo_url, `${item.employee_name} - Expense Bill`)
-                              }
-                            >
-                              <CachedImage source={{ uri: item.bill_photo_url }} style={styles.tableThumbImg} />
-                            </TouchableOpacity>
-                          ) : (
-                            <Text style={styles.tdSecondaryText}>No Bill</Text>
-                          )}
-                        </View>
-
-                        {/* Status Cell */}
-                        <View style={[styles.tdCell, { width: 105, alignItems: "center" }]}>
-                          {renderStatusPill(item.status)}
-                        </View>
-
-                        {/* Actions Cell */}
-                        <View style={[styles.tdCell, styles.actionCellGroup, { width: 155 }]}>
-                          {item.can_temp_approve && (
-                            <TouchableOpacity
-                              style={[styles.actionMiniBtn, styles.actionMiniVerify]}
-                              activeOpacity={0.8}
-                              onPress={() => openActionDialog("expense", item.id, "temp_approve", item.employee_name)}
-                            >
-                              <MaterialIcons name="done" size={16} color="#FFFFFF" />
-                            </TouchableOpacity>
-                          )}
-
-                          {item.can_final_approve && (
-                            <TouchableOpacity
-                              style={[styles.actionMiniBtn, styles.actionMiniApprove]}
-                              activeOpacity={0.8}
-                              onPress={() => openActionDialog("expense", item.id, "final_approve", item.employee_name)}
-                            >
-                              <MaterialIcons name="check" size={16} color="#FFFFFF" />
-                            </TouchableOpacity>
-                          )}
-
-                          {(item.can_temp_approve || item.can_final_approve) && (
-                            <TouchableOpacity
-                              style={[styles.actionMiniBtn, styles.actionMiniReject]}
-                              activeOpacity={0.8}
-                              onPress={() =>
-                                openActionDialog(
-                                  "expense",
-                                  item.id,
-                                  item.can_temp_approve ? "manager_reject" : "reject",
-                                  item.employee_name
-                                )
-                              }
-                            >
-                              <MaterialIcons name="close" size={16} color="#DC2626" />
-                            </TouchableOpacity>
-                          )}
-
-                          {/* Edit / Adjust Button */}
-                          {item.can_edit && (
-                            <TouchableOpacity
-                              style={[styles.actionMiniBtn, styles.actionMiniEdit]}
-                              activeOpacity={0.8}
-                              onPress={() => openEditExpense(item)}
-                            >
-                              <MaterialIcons name="edit" size={15} color="#7367F0" />
-                            </TouchableOpacity>
-                          )}
-
-                          {/* Info/View Details Button */}
-                          <TouchableOpacity
-                            style={[styles.actionMiniBtn, styles.actionMiniView]}
-                            activeOpacity={0.8}
-                            onPress={() => setSelectedExpense(item)}
-                          >
-                            <MaterialIcons name="visibility" size={16} color="#4B5563" />
-                          </TouchableOpacity>
-                        </View>
+                        <MaterialIcons name="visibility" size={16} color="#4B5563" />
                       </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </ScrollView>
+                    </View>
+                  </TouchableOpacity>
+                )}
+              />
             </ScrollView>
           )
         )}

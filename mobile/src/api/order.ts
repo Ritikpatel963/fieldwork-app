@@ -34,28 +34,32 @@ export interface GetOrdersParams {
   page?: number;
   per_page?: number;
   search?: string;
+  status?: string;
 }
 
 export const getOrders = async (
   partyIdOrParams?: number | string | GetOrdersParams,
-  params?: { page?: number; per_page?: number; search?: string }
+  params?: { page?: number; per_page?: number; search?: string; status?: string }
 ): Promise<any> => {
   let partyId: number | string | undefined;
   let page: number | undefined;
   let per_page: number | undefined;
   let search: string | undefined;
+  let status: string | undefined;
 
   if (typeof partyIdOrParams === "object" && partyIdOrParams !== null) {
     partyId = partyIdOrParams.partyId;
     page = partyIdOrParams.page;
     per_page = partyIdOrParams.per_page;
     search = partyIdOrParams.search;
+    status = partyIdOrParams.status;
   } else {
     partyId = partyIdOrParams;
     if (params) {
       page = params.page;
       per_page = params.per_page;
       search = params.search;
+      status = params.status;
     }
   }
 
@@ -63,7 +67,8 @@ export const getOrders = async (
   if (partyId !== undefined) queryParams.append("party_id", String(partyId));
   if (page !== undefined) queryParams.append("page", String(page));
   if (per_page !== undefined) queryParams.append("per_page", String(per_page));
-  if (search) queryParams.append("search", search);
+  if (search && search.trim()) queryParams.append("search", search.trim());
+  if (status && status !== "all") queryParams.append("status", status);
 
   const qs = queryParams.toString();
   const url = qs ? `/orders?${qs}` : "/orders";

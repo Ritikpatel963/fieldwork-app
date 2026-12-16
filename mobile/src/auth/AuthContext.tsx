@@ -11,14 +11,23 @@
  *   - logout()     : revokes token on server + clears local storage
  */
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 
-import { clearAuthToken, getAuthToken } from "./tokenStore";
+import {
+  clearAuthToken,
+  clearCachedUser,
+  getAuthToken,
+  getCachedUser,
+  setCachedUser,
+} from "./tokenStore";
 import {
   loginWithEmailPassword,
   logout as apiLogout,
   fetchMe,
 } from "../api/auth";
+import { clearCachedDayStatus } from "../api/day";
+import { clearNetworkIssue, subscribeUnauthorized } from "../api/http";
+import { showAlertModal } from "../context/AlertModalContext";
 import { registerForPushNotificationsAsync } from "../services/notificationService";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
@@ -58,11 +67,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true); // true on first boot
   const [error, setError] = useState<string | null>(null);
+  const handlingUnauthorizedRef = useRef(false);
+
+  /**
+   * Handle global 401 Session Expired events from API calls.
+   */
+  useEffect(() => {
+    return subscribeUnauthorized(async () => {
+      if (handlingUnauthorizedRef.current) return;
+      handlingUnauthorizedRef.current = true;
+      try {
+        await Promise.allSettled([
+          clearAuthToken(),
+          clearCachedUser(),
+          clearCachedDayStatus(),
+        ]);
+        setUser(null);
+        showAlertModal({
+          type: "warning",
+          title: "Session Expired",
+          message: "Your session has expired. Please log in again.",
+        });
+      } finally {
+        handlingUnauthorizedRef.current = false;
+      }
+    });
+  }, []);
 
   /**
    * On app boot: check if there is a saved token.
-   * If yes → fetch the current user profile from the server.
-   * If no  → user needs to login.
+   * - Uses bounded timeouts so slow/offline networks never freeze SplashScreen.
+   * - Only clears token on 401/403; falls back to cached user when offline.
    */
   useEffect(() => {
     (async () => {
@@ -70,15 +105,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const [token] = await Promise.all([getAuthToken(), minTimer]);
         if (token) {
-          const data = await fetchMe(); // GET /api/auth/me
+          const data = await fetchMe(); // GET /api/auth/me (8s timeout)
           setUser(data as AuthUser);
-          // Register device for push notifications in background
+          setError(null);
+          await setCachedUser(data);
           registerForPushNotificationsAsync().catch(() => {});
         }
-      } catch {
-        // Token expired or invalid → clear it
-        await clearAuthToken();
-        setUser(null);
+      } catch (err: any) {
+        const status = err?.status;
+        if (status === 401 || status === 403) {
+          await Promise.allSettled([
+            clearAuthToken(),
+            clearCachedUser(),
+            clearCachedDayStatus(),
+          ]);
+          setUser(null);
+          if (status === 403 && err?.message) {
+            setError(err.message);
+          }
+        } else {
+          // Offline / timeout / 5xx — try cached session so app stays usable
+          const cached = await getCachedUser<AuthUser>();
+          if (cached) {
+            setUser(cached);
+          } else {
+            setUser(null);
+            setError(
+              err?.message ??
+                "Unable to connect to server. Please check your internet connection.",
+            );
+          }
+        }
       } finally {
         setIsLoading(false);
       }
@@ -90,7 +147,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setError(null);
     try {
       const res = await loginWithEmailPassword(email, password);
+      clearNetworkIssue();
       setUser(res.data.user as AuthUser);
+      await setCachedUser(res.data.user);
       // Register device for push notifications upon login
       registerForPushNotificationsAsync().catch(() => {});
     } catch (err: any) {
@@ -105,8 +164,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await apiLogout();
     } catch {
-      // Even if server call fails, clear local token
+      // Even if server call fails, clear local token & caches
     } finally {
+      await Promise.allSettled([
+        clearAuthToken(),
+        clearCachedUser(),
+        clearCachedDayStatus(),
+      ]);
+      clearNetworkIssue();
       setUser(null);
     }
   }

@@ -57,6 +57,22 @@ export type PaginatedPartiesResponse = {
   completed_visits_count?: number;
 };
 
+export type DayStartFormDataResponse = {
+  success: boolean;
+  data: {
+    tour_purposes: TourPurpose[];
+    tour_types: MasterItem[];
+    vehicle_types: VehicleType[];
+    locations: District[];
+    parties: Party[];
+    parties_total: number;
+    parties_loaded: number;
+  };
+};
+
+export const getDayStartFormData = () =>
+  requestJson<DayStartFormDataResponse>("/master/day-start-form");
+
 export const getMasterTourPurposes = () =>
   requestJson<ListResponse<TourPurpose>>("/master/tour-purposes");
 export const getMasterTourTypes = () =>
@@ -77,14 +93,18 @@ export const getMasterPartiesPaginated = (params?: {
   per_page?: number;
   search?: string;
   district_id?: number;
+  district_ids?: number[];
   area_id?: number;
+  area_ids?: number[];
 }) => {
   const query = new URLSearchParams();
   if (params?.page) query.append("page", String(params.page));
   if (params?.per_page) query.append("per_page", String(params.per_page));
   if (params?.search && params.search.trim()) query.append("search", params.search.trim());
   if (params?.district_id) query.append("district_id", String(params.district_id));
+  if (params?.district_ids?.length) query.append("district_ids", params.district_ids.join(","));
   if (params?.area_id) query.append("area_id", String(params.area_id));
+  if (params?.area_ids?.length) query.append("area_ids", params.area_ids.join(","));
 
   const qs = query.toString();
   return requestJson<PaginatedPartiesResponse>(`/parties${qs ? `?${qs}` : ""}`);

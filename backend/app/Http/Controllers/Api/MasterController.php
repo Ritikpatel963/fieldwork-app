@@ -58,80 +58,7 @@ class MasterController extends Controller
      */
     public function locations(Request $request): JsonResponse
     {
-        $user = $request->user();
-
-        // Admins and users with full party permissions see all master locations
-        if (!$user || $user->canSelectAllParties()) {
-            $districts = District::where('is_active', true)
-                ->with(['areas' => function ($q) {
-                    $q->where('is_active', true)->orderBy('name');
-                }])
-                ->orderBy('name')
-                ->get(['id', 'name', 'state', 'code']);
-
-            return response()->json(['success' => true, 'data' => $districts]);
-        }
-
-        // Get user's assigned party query
-        $assignedPartiesQuery = Customer::query()->active()->where('approval_status', 'approved');
-
-        $assignedDistrictIds = $user->territories()->whereNull('area_id')->pluck('district_id')->toArray();
-        $assignedAreaIds = $user->territories()->whereNotNull('area_id')->pluck('area_id')->toArray();
-
-        $assignedPartiesQuery->where(function ($q) use ($user, $assignedDistrictIds, $assignedAreaIds) {
-            $q->whereHas('assignments', function ($sq) use ($user) {
-                $sq->where('employee_id', $user->id)->where('is_active', true);
-            })->orWhere('submitted_by', $user->id);
-
-            if (!empty($assignedDistrictIds)) {
-                $q->orWhereIn('customers.district_id', $assignedDistrictIds);
-            }
-            if (!empty($assignedAreaIds)) {
-                $q->orWhereIn('customers.area_id', $assignedAreaIds);
-            }
-        });
-
-        // Collect distinct district IDs and area IDs from their parties + direct territory assignments
-        $partyDistrictIds = (clone $assignedPartiesQuery)->whereNotNull('district_id')->distinct()->pluck('district_id')->toArray();
-        $partyAreaIds     = (clone $assignedPartiesQuery)->whereNotNull('area_id')->distinct()->pluck('area_id')->toArray();
-
-        // Also collect distinct district and area IDs from farmers assigned to or submitted by this user (farmers are active/approved by default)
-        $farmerDistrictIds = Farmer::where('is_active', true)
-            ->where(function ($q) use ($user) {
-                $q->whereHas('assignments', function ($sq) use ($user) {
-                    $sq->where('employee_id', $user->id)->where('is_active', true);
-                })->orWhere('submitted_by', $user->id);
-            })
-            ->whereNotNull('district_id')
-            ->distinct()
-            ->pluck('district_id')
-            ->toArray();
-
-        $farmerAreaIds = Farmer::where('is_active', true)
-            ->where(function ($q) use ($user) {
-                $q->whereHas('assignments', function ($sq) use ($user) {
-                    $sq->where('employee_id', $user->id)->where('is_active', true);
-                })->orWhere('submitted_by', $user->id);
-            })
-            ->whereNotNull('area_id')
-            ->distinct()
-            ->pluck('area_id')
-            ->toArray();
-
-        $allowedDistrictIds = array_unique(array_filter(array_merge($partyDistrictIds, $farmerDistrictIds, $assignedDistrictIds)));
-        $allowedAreaIds     = array_unique(array_filter(array_merge($partyAreaIds, $farmerAreaIds, $assignedAreaIds)));
-
-        $districtsQuery = District::where('is_active', true)
-            ->whereIn('id', $allowedDistrictIds)
-            ->with(['areas' => function ($q) use ($allowedAreaIds) {
-                $q->where('is_active', true)
-                  ->when(!empty($allowedAreaIds), fn($sq) => $sq->whereIn('id', $allowedAreaIds))
-                  ->orderBy('name');
-            }])
-            ->orderBy('name');
-
-        $districts = $districtsQuery->get(['id', 'name', 'state', 'code']);
-
+        $districts = $this->resolveAllowedLocations($request->user());
         return response()->json(['success' => true, 'data' => $districts]);
     }
 
@@ -157,28 +84,7 @@ class MasterController extends Controller
      */
     public function parties(Request $request): JsonResponse
     {
-        $user = $request->user();
-
-        if ($user->canSelectAllParties()) {
-            $query = Customer::active()->where('approval_status', 'approved');
-        } else {
-            $assignedDistrictIds = $user->territories()->whereNull('area_id')->pluck('district_id')->toArray();
-            $assignedAreaIds = $user->territories()->whereNotNull('area_id')->pluck('area_id')->toArray();
-
-            $query = Customer::active()->where('approval_status', 'approved')
-                ->where(function ($q) use ($user, $assignedDistrictIds, $assignedAreaIds) {
-                    $q->whereHas('assignments', function ($sq) use ($user) {
-                        $sq->where('employee_id', $user->id)->where('is_active', true);
-                    })->orWhere('submitted_by', $user->id);
-
-                    if (!empty($assignedDistrictIds)) {
-                        $q->orWhereIn('customers.district_id', $assignedDistrictIds);
-                    }
-                    if (!empty($assignedAreaIds)) {
-                        $q->orWhereIn('customers.area_id', $assignedAreaIds);
-                    }
-                });
-        }
+        $query = $this->scopedPartiesQuery($request->user());
 
         // Support single or multiple district filters
         if ($request->filled('district_ids')) {
@@ -306,22 +212,102 @@ class MasterController extends Controller
             ->get(['id', 'name', 'requires_vehicle_no']);
 
         // 4. Locations (districts + areas)
-        // Reuse existing logic from locations() method
+        $districts = $this->resolveAllowedLocations($user);
+
+        // 5. Parties (first 50 for initial load - mobile can load more with search/pagination)
+        $partiesQuery = $this->scopedPartiesQuery($user);
+
+        $parties = (clone $partiesQuery)
+            ->orderBy('customers.name')
+            ->limit(50)
+            ->get([
+                'customers.id',
+                'customers.name',
+                'customers.mobile',
+                'customers.city',
+                'customers.district_id',
+                'customers.area_id',
+                'customers.approval_status',
+            ]);
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'tour_purposes' => $tourPurposes,
+                'tour_types' => $tourTypes,
+                'vehicle_types' => $vehicleTypes,
+                'locations' => $districts,
+                'parties' => $parties,
+                'parties_total' => $partiesQuery->count(),
+                'parties_loaded' => $parties->count(),
+            ],
+            'message' => 'All Start Day form data loaded in single request',
+        ]);
+    }
+
+    private function resolveAllowedLocations($user)
+    {
         if (!$user || $user->canSelectAllParties()) {
-            $districts = District::where('is_active', true)
+            return District::where('is_active', true)
                 ->with(['areas' => function ($q) {
                     $q->where('is_active', true)->orderBy('name');
                 }])
                 ->orderBy('name')
                 ->get(['id', 'name', 'state', 'code']);
-        } else {
-            // Get user's assigned party query
-            $assignedPartiesQuery = Customer::query()->active()->where('approval_status', 'approved');
+        }
 
-            $assignedDistrictIds = $user->territories()->whereNull('area_id')->pluck('district_id')->toArray();
-            $assignedAreaIds = $user->territories()->whereNotNull('area_id')->pluck('area_id')->toArray();
+        $assignedDistrictIds = $user->territories()->whereNull('area_id')->pluck('district_id')->toArray();
+        $assignedAreaIds = $user->territories()->whereNotNull('area_id')->pluck('area_id')->toArray();
 
-            $assignedPartiesQuery->where(function ($q) use ($user, $assignedDistrictIds, $assignedAreaIds) {
+        $partyLocationRows = $this->scopedPartiesQuery($user, $assignedDistrictIds, $assignedAreaIds)
+            ->select(['customers.district_id', 'customers.area_id'])
+            ->distinct()
+            ->get();
+
+        $farmerLocationRows = Farmer::where('is_active', true)
+            ->where(function ($q) use ($user) {
+                $q->whereHas('assignments', function ($sq) use ($user) {
+                    $sq->where('employee_id', $user->id)->where('is_active', true);
+                })->orWhere('submitted_by', $user->id);
+            })
+            ->select(['district_id', 'area_id'])
+            ->distinct()
+            ->get();
+
+        $allowedDistrictIds = array_unique(array_filter(array_merge(
+            $partyLocationRows->pluck('district_id')->all(),
+            $farmerLocationRows->pluck('district_id')->all(),
+            $assignedDistrictIds
+        )));
+
+        $allowedAreaIds = array_unique(array_filter(array_merge(
+            $partyLocationRows->pluck('area_id')->all(),
+            $farmerLocationRows->pluck('area_id')->all(),
+            $assignedAreaIds
+        )));
+
+        return District::where('is_active', true)
+            ->whereIn('id', $allowedDistrictIds)
+            ->with(['areas' => function ($q) use ($allowedAreaIds) {
+                $q->where('is_active', true)
+                  ->when(!empty($allowedAreaIds), fn($sq) => $sq->whereIn('id', $allowedAreaIds))
+                  ->orderBy('name');
+            }])
+            ->orderBy('name')
+            ->get(['id', 'name', 'state', 'code']);
+    }
+
+    private function scopedPartiesQuery($user, ?array $assignedDistrictIds = null, ?array $assignedAreaIds = null)
+    {
+        if (!$user || $user->canSelectAllParties()) {
+            return Customer::active()->where('approval_status', 'approved');
+        }
+
+        $assignedDistrictIds = $assignedDistrictIds ?? $user->territories()->whereNull('area_id')->pluck('district_id')->toArray();
+        $assignedAreaIds = $assignedAreaIds ?? $user->territories()->whereNotNull('area_id')->pluck('area_id')->toArray();
+
+        return Customer::active()->where('approval_status', 'approved')
+            ->where(function ($q) use ($user, $assignedDistrictIds, $assignedAreaIds) {
                 $q->whereHas('assignments', function ($sq) use ($user) {
                     $sq->where('employee_id', $user->id)->where('is_active', true);
                 })->orWhere('submitted_by', $user->id);
@@ -333,91 +319,5 @@ class MasterController extends Controller
                     $q->orWhereIn('customers.area_id', $assignedAreaIds);
                 }
             });
-
-            $partyDistrictIds = (clone $assignedPartiesQuery)->whereNotNull('district_id')->distinct()->pluck('district_id')->toArray();
-            $partyAreaIds     = (clone $assignedPartiesQuery)->whereNotNull('area_id')->distinct()->pluck('area_id')->toArray();
-
-            // Also collect distinct district and area IDs from farmers (approved/active by default)
-            $farmerDistrictIds = Farmer::where('is_active', true)
-                ->where(function ($q) use ($user) {
-                    $q->whereHas('assignments', function ($sq) use ($user) {
-                        $sq->where('employee_id', $user->id)->where('is_active', true);
-                    })->orWhere('submitted_by', $user->id);
-                })
-                ->whereNotNull('district_id')
-                ->distinct()
-                ->pluck('district_id')
-                ->toArray();
-
-            $farmerAreaIds = Farmer::where('is_active', true)
-                ->where(function ($q) use ($user) {
-                    $q->whereHas('assignments', function ($sq) use ($user) {
-                        $sq->where('employee_id', $user->id)->where('is_active', true);
-                    })->orWhere('submitted_by', $user->id);
-                })
-                ->whereNotNull('area_id')
-                ->distinct()
-                ->pluck('area_id')
-                ->toArray();
-
-            $allowedDistrictIds = array_unique(array_filter(array_merge($partyDistrictIds, $farmerDistrictIds, $assignedDistrictIds)));
-            $allowedAreaIds     = array_unique(array_filter(array_merge($partyAreaIds, $farmerAreaIds, $assignedAreaIds)));
-
-            $districts = District::where('is_active', true)
-                ->whereIn('id', $allowedDistrictIds)
-                ->with(['areas' => function ($q) use ($allowedAreaIds) {
-                    $q->where('is_active', true)
-                      ->when(!empty($allowedAreaIds), fn($sq) => $sq->whereIn('id', $allowedAreaIds))
-                      ->orderBy('name');
-                }])
-                ->orderBy('name')
-                ->get(['id', 'name', 'state', 'code']);
-        }
-
-        // 5. Parties (first 50 for initial load - mobile can load more with search/pagination)
-        if ($user->canSelectAllParties()) {
-            $partiesQuery = Customer::active()->where('approval_status', 'approved');
-        } else {
-            $assignedDistrictIds = $user->territories()->whereNull('area_id')->pluck('district_id')->toArray();
-            $assignedAreaIds = $user->territories()->whereNotNull('area_id')->pluck('area_id')->toArray();
-
-            $partiesQuery = Customer::active()->where('approval_status', 'approved')
-                ->where(function ($q) use ($user, $assignedDistrictIds, $assignedAreaIds) {
-                    $q->whereHas('assignments', function ($sq) use ($user) {
-                        $sq->where('employee_id', $user->id)->where('is_active', true);
-                    })->orWhere('submitted_by', $user->id);
-
-                    if (!empty($assignedDistrictIds)) {
-                        $q->orWhereIn('customers.district_id', $assignedDistrictIds);
-                    }
-                    if (!empty($assignedAreaIds)) {
-                        $q->orWhereIn('customers.area_id', $assignedAreaIds);
-                    }
-                });
-        }
-
-        $parties = $partiesQuery
-            ->orderBy('customers.name')
-            ->limit(50)  // First 50 parties for dropdown
-            ->get([
-                'customers.id',
-                'customers.name',
-                'customers.mobile',
-                'customers.city',
-            ]);
-
-        return response()->json([
-            'success' => true,
-            'data' => [
-                'tour_purposes' => $tourPurposes,
-                'tour_types' => $tourTypes,
-                'vehicle_types' => $vehicleTypes,
-                'locations' => $districts,
-                'parties' => $parties,
-                'parties_total' => $partiesQuery->count(),  // Total available
-                'parties_loaded' => $parties->count(),      // Loaded in this response
-            ],
-            'message' => 'All Start Day form data loaded in single request',
-        ]);
     }
 }

@@ -15,6 +15,13 @@ export type NotificationsListResponse = {
   success: boolean;
   unread_count: number;
   data: InAppNotification[];
+  pagination?: {
+    current_page: number;
+    last_page: number;
+    per_page: number;
+    total: number;
+    has_more: boolean;
+  };
 };
 
 export type UnreadCountResponse = {
@@ -43,14 +50,25 @@ export function broadcastUnreadCount(count: number): void {
 /**
  * Fetch all notifications with unread count and sync app launcher badge
  */
-export async function fetchNotifications(): Promise<{
+export async function fetchNotifications(params?: {
+  page?: number;
+  per_page?: number;
+}): Promise<{
   notifications: InAppNotification[];
   unreadCount: number;
+  hasMore: boolean;
+  total: number;
 }> {
   try {
-    const res = await requestJson<NotificationsListResponse>("/notifications");
+    const query = new URLSearchParams();
+    if (params?.page !== undefined) query.append("page", String(params.page));
+    if (params?.per_page !== undefined) query.append("per_page", String(params.per_page));
+    const qs = query.toString();
+    const res = await requestJson<NotificationsListResponse>(
+      qs ? `/notifications?${qs}` : "/notifications",
+    );
     const count = res?.unread_count ?? 0;
-    
+
     broadcastUnreadCount(count);
 
     // Update phone launcher badge count
@@ -61,9 +79,11 @@ export async function fetchNotifications(): Promise<{
     return {
       notifications: res?.data ?? [],
       unreadCount: count,
+      hasMore: Boolean(res?.pagination?.has_more),
+      total: res?.pagination?.total ?? (res?.data?.length ?? 0),
     };
   } catch {
-    return { notifications: [], unreadCount: 0 };
+    return { notifications: [], unreadCount: 0, hasMore: false, total: 0 };
   }
 }
 

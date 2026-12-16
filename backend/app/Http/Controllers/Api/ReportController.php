@@ -154,7 +154,7 @@ class ReportController extends Controller
         // E. Day Starts & KM Traveled
         $dayStarts = DayStart::whereIn('user_id', $targetIds)
             ->whereBetween('date', [$startDateStr, $endDateStr])
-            ->get();
+            ->get(['id', 'user_id', 'date', 'opening_km', 'closing_km', 'gps_calculated_km']);
 
         $workingDays = $dayStarts->pluck('date')->unique()->count();
 
@@ -179,7 +179,7 @@ class ReportController extends Controller
 
         if ($isMultiUserView) {
             // Group performance by employee
-            $usersMap = User::whereIn('id', $targetIds)->get()->keyBy('id');
+            $usersMap = User::whereIn('id', $targetIds)->get(['id', 'name', 'employee_id', 'position'])->keyBy('id');
 
             // Visits per user
             $userVisits = Visit::whereIn('user_id', $targetIds)
@@ -216,7 +216,7 @@ class ReportController extends Controller
             // Today's Day Start status per user
             $todayStarts = DayStart::whereIn('user_id', $targetIds)
                 ->where('date', Carbon::today()->toDateString())
-                ->get()
+                ->get(['id', 'user_id', 'end_time'])
                 ->keyBy('user_id');
 
             foreach ($targetIds as $tid) {
